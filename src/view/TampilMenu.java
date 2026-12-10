@@ -8,13 +8,16 @@ import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
-import java.awt.Polygon;
+import java.awt.Insets;
 import java.awt.RadialGradientPaint;
 import java.awt.RenderingHints;
+import java.awt.Stroke;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
@@ -26,6 +29,7 @@ import java.awt.event.WindowEvent;
 import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractAction;
@@ -49,6 +53,8 @@ import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.Timer;
 import javax.swing.border.Border;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.JTableHeader;
@@ -58,7 +64,7 @@ import presenter.KontrakView;
 import presenter.ProsesAchievement;
 import presenter.ProsesGame;
 
-// Mengimplementasikan MenuView untuk merender menu utama bergaya sidebar, latar hutan senja, dan tabel tachievement.
+// Mengimplementasikan MenuView untuk merender menu utama berlatar hutan hijau cerah dan kartu menu krem hangat.
 public class TampilMenu extends JFrame implements KontrakView.MenuView {
     private static final String CARD_MENU = "MENU";
     private static final String CARD_ARENA = "ARENA";
@@ -75,21 +81,28 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
 
     private JTextField usernameField;
     private JButton playButton;
+    private JButton creditsButton;
     private JButton quitButton;
     private JLabel feedbackLabel;
+    private Border usernameNormalBorder;
+    private Border usernameErrorBorder;
+    private boolean usernameValidationError = false;
 
     private final CardLayout tableCards = new CardLayout();
     private final JPanel tableStatePanel = new JPanel(tableCards);
     private DefaultTableModel tableModel;
     private JTable achievementTable;
+    private JScrollPane tableScrollPane;
     private JLabel loadingLabel;
     private JLabel errorDetailLabel;
     private JButton retryDbButton;
 
+    private final List<Achievement> cachedAchievements = new ArrayList<>();
+    private String highlightedUsername = "";
+
     private JButton muteMenuButton;
     private JSlider volumeMenuSlider;
     private JLabel volumeValueLabel;
-    private JButton creditsButton;
 
     private ScenicMenuBackdrop menuBackdrop;
     private ArenaPanel arenaPanel;
@@ -131,203 +144,348 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
         menuPresenter.loadAchievements();
     }
 
-    // Menyusun tampilan Menu Utama: latar hutan senja penuh, sidebar navigasi di kiri, dan leaderboard di kanan.
+    // Menyusun tampilan Menu Utama: latar hutan hijau cerah penuh, kolom kartu menu di kiri, dan tabel di kanan.
     private ScenicMenuBackdrop buildMenuCard() {
         ScenicMenuBackdrop backdrop = new ScenicMenuBackdrop();
-        backdrop.setLayout(new BorderLayout());
+        backdrop.setLayout(new BorderLayout(16, 0));
         backdrop.setPreferredSize(new Dimension(960, 640));
 
-        backdrop.add(buildLeftSidebar(), BorderLayout.WEST);
+        backdrop.add(buildLeftMenuColumn(), BorderLayout.WEST);
         backdrop.add(buildRightLeaderboardArea(), BorderLayout.CENTER);
         return backdrop;
     }
 
-    // Membuat sidebar gelap transparan di sisi kiri berisi judul emblem, input username, tombol utama, dan audio.
-    private JPanel buildLeftSidebar() {
-        JPanel sidebar = new JPanel(new BorderLayout()) {
+    // Membuat kolom kiri berisi header judul Eco Warrior + kartu kontrol krem hangat (#FAF5E8).
+    private JPanel buildLeftMenuColumn() {
+        JPanel column = new JPanel();
+        column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
+        column.setOpaque(false);
+        column.setPreferredSize(new Dimension(382, 640));
+        column.setBorder(BorderFactory.createEmptyBorder(26, 30, 26, 12));
+
+        // Plakat judul Deep Pine agar teks putih ECO WARRIOR dan Forest Guardian kontras tajam (> 10:1).
+        JPanel titlePlaque = new JPanel() {
             @Override
             protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setColor(ThemePalette.MENU_RAIL_BG);
-                g2.fillRect(0, 0, getWidth(), getHeight());
-                g2.setColor(new Color(0xF6, 0xC6, 0x5B, 95));
-                g2.fillRect(getWidth() - 2, 0, 2, getHeight());
-                g2.dispose();
-            }
-        };
-        sidebar.setOpaque(false);
-        sidebar.setPreferredSize(new Dimension(350, 640));
-        sidebar.setBorder(BorderFactory.createEmptyBorder(34, 28, 24, 30));
-
-        // Bagian atas: emblem judul Eco Warrior dengan aksen garis ornamen.
-        JPanel topBlock = new JPanel();
-        topBlock.setLayout(new BoxLayout(topBlock, BoxLayout.Y_AXIS));
-        topBlock.setOpaque(false);
-
-        JLabel titleLine1 = new JLabel("ECO WARRIOR", SwingConstants.CENTER);
-        titleLine1.setAlignmentX(Component.CENTER_ALIGNMENT);
-        titleLine1.setFont(ThemePalette.FONT_HERO);
-        titleLine1.setForeground(ThemePalette.MENU_GOLD);
-
-        JLabel titleLine2 = new JLabel("FOREST GUARDIAN", SwingConstants.CENTER);
-        titleLine2.setAlignmentX(Component.CENTER_ALIGNMENT);
-        titleLine2.setFont(ThemePalette.FONT_HERO_SUB);
-        titleLine2.setForeground(ThemePalette.MENU_TEXT_MUTED);
-
-        JPanel ornament = new JPanel() {
-            @Override
-            protected void paintComponent(Graphics g) {
-                super.paintComponent(g);
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 int w = getWidth();
-                int cy = getHeight() / 2;
-                g2.setColor(new Color(0xF6, 0xC6, 0x5B, 170));
-                g2.setStroke(new BasicStroke(1.5f));
-                g2.drawLine(18, cy, w / 2 - 14, cy);
-                g2.drawLine(w / 2 + 14, cy, w - 18, cy);
-                Polygon diamond = new Polygon(
-                    new int[] {w / 2, w / 2 + 7, w / 2, w / 2 - 7},
-                    new int[] {cy - 6, cy, cy + 6, cy},
-                    4
-                );
-                g2.fillPolygon(diamond);
+                int h = getHeight();
+                g2.setColor(ThemePalette.DEEP_PINE);
+                g2.fillRoundRect(0, 0, w - 1, h - 1, 16, 16);
+                g2.setColor(ThemePalette.INK_FOREST);
+                g2.setStroke(new BasicStroke(2.0f));
+                g2.drawRoundRect(1, 1, w - 3, h - 3, 16, 16);
+
+                // Garis jahit tipis Soft Meadow di dalam plakat judul.
+                g2.setColor(new Color(0x86, 0xBC, 0x86, 170));
+                g2.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1.0f, new float[] {5f, 4f}, 0f));
+                g2.drawRoundRect(6, 6, w - 13, h - 13, 11, 11);
                 g2.dispose();
             }
         };
-        ornament.setOpaque(false);
-        ornament.setPreferredSize(new Dimension(280, 18));
-        ornament.setMaximumSize(new Dimension(292, 18));
+        titlePlaque.setOpaque(false);
+        titlePlaque.setLayout(new BoxLayout(titlePlaque, BoxLayout.Y_AXIS));
+        titlePlaque.setAlignmentX(Component.LEFT_ALIGNMENT);
+        titlePlaque.setBorder(BorderFactory.createEmptyBorder(14, 18, 14, 18));
+        titlePlaque.setMaximumSize(new Dimension(340, 96));
 
-        topBlock.add(titleLine1);
-        topBlock.add(Box.createVerticalStrut(4));
-        topBlock.add(titleLine2);
-        topBlock.add(Box.createVerticalStrut(12));
-        topBlock.add(ornament);
+        JLabel titleLine1 = new JLabel("ECO WARRIOR") {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g2.setFont(getFont());
+                int y = g2.getFontMetrics().getAscent();
+                g2.setColor(ThemePalette.INK_FOREST);
+                g2.drawString(getText(), 2, y + 2);
+                g2.setColor(Color.WHITE);
+                g2.drawString(getText(), 0, y);
+                g2.dispose();
+            }
+        };
+        titleLine1.setAlignmentX(Component.LEFT_ALIGNMENT);
+        titleLine1.setFont(ThemePalette.FONT_HERO);
+        titleLine1.setForeground(Color.WHITE);
 
-        // Bagian tengah: input username dan deretan tombol aksi bertumpuk ala referensi.
-        JPanel middleBlock = new JPanel();
-        middleBlock.setLayout(new BoxLayout(middleBlock, BoxLayout.Y_AXIS));
-        middleBlock.setOpaque(false);
-        middleBlock.setBorder(BorderFactory.createEmptyBorder(28, 0, 16, 0));
+        JLabel titleLine2 = new JLabel("Forest Guardian");
+        titleLine2.setAlignmentX(Component.LEFT_ALIGNMENT);
+        titleLine2.setFont(ThemePalette.FONT_HERO_SUB);
+        titleLine2.setForeground(ThemePalette.WARM_CREAM);
 
-        JLabel userLabel = new JLabel("USERNAME PEMAIN");
+        titlePlaque.add(titleLine1);
+        titlePlaque.add(Box.createVerticalStrut(2));
+        titlePlaque.add(titleLine2);
+
+        // Kartu menu utama krem hangat (#FAF5E8) dengan sudut membulat 18px dan garis jahit #D5C8A9.
+        JPanel menuCard = createWarmCreamCard();
+        menuCard.setLayout(new BoxLayout(menuCard, BoxLayout.Y_AXIS));
+        menuCard.setAlignmentX(Component.LEFT_ALIGNMENT);
+        menuCard.setBorder(BorderFactory.createEmptyBorder(20, 22, 18, 22));
+        menuCard.setMaximumSize(new Dimension(340, 490));
+
+        JLabel userLabel = new JLabel("Username");
         userLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        userLabel.setFont(ThemePalette.FONT_HERO_SUB);
-        userLabel.setForeground(ThemePalette.MENU_TEXT_MUTED);
+        userLabel.setFont(ThemePalette.FONT_HEADER);
+        userLabel.setForeground(ThemePalette.INK_PINE);
 
         usernameField = new JTextField();
         usernameField.setAlignmentX(Component.LEFT_ALIGNMENT);
         usernameField.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-        usernameField.setPreferredSize(new Dimension(280, 40));
+        usernameField.setPreferredSize(new Dimension(296, 40));
         usernameField.setFont(ThemePalette.FONT_BODY);
         usernameField.setForeground(ThemePalette.INK_FOREST);
-        usernameField.setBackground(ThemePalette.BG_MEADOW);
+        usernameField.setBackground(Color.WHITE);
         usernameField.setCaretColor(ThemePalette.INK_FOREST);
-        applyFocusRing(usernameField, BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(ThemePalette.BORDER_SAGE, 1),
-            BorderFactory.createEmptyBorder(8, 12, 8, 12)
-        ));
-        usernameField.addActionListener(e -> menuPresenter.onPlayClicked(usernameField.getText()));
 
-        feedbackLabel = new JLabel("<html>Ketik username baru atau pilih dari leaderboard.</html>");
+        usernameNormalBorder = BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(ThemePalette.BORDER_SAGE, 2),
+            BorderFactory.createEmptyBorder(6, 10, 6, 10)
+        );
+        usernameErrorBorder = BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(ThemePalette.CORE_PYRO, 2),
+            BorderFactory.createEmptyBorder(6, 10, 6, 10)
+        );
+        Border usernameFocusBorder = BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(ThemePalette.ACCENT_AMBER, 2),
+            BorderFactory.createEmptyBorder(6, 10, 6, 10)
+        );
+        usernameField.setBorder(usernameNormalBorder);
+        usernameField.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) {
+                usernameField.setBorder(usernameFocusBorder);
+            }
+
+            @Override
+            public void focusLost(FocusEvent e) {
+                usernameField.setBorder(usernameValidationError ? usernameErrorBorder : usernameNormalBorder);
+            }
+        });
+        usernameField.addActionListener(e -> menuPresenter.onPlayClicked(usernameField.getText()));
+        usernameField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                onUsernameTextChanged();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                onUsernameTextChanged();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                onUsernameTextChanged();
+            }
+        });
+
+        feedbackLabel = new JLabel("<html>Isi Username baru atau pilih baris dari papan peringkat.</html>");
         feedbackLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         feedbackLabel.setFont(ThemePalette.FONT_SUBTITLE);
-        feedbackLabel.setForeground(ThemePalette.MENU_TEXT_MUTED);
-        feedbackLabel.setMaximumSize(new Dimension(292, 42));
+        feedbackLabel.setForeground(ThemePalette.INK_MUTED);
+        feedbackLabel.setMaximumSize(new Dimension(296, 40));
 
-        playButton = createRailButton("PLAY", ThemePalette.MENU_BTN_PRIMARY, ThemePalette.MENU_BTN_PRIMARY_HOVER, Color.WHITE, true);
+        playButton = createMenuCardButton(
+            "Play",
+            ThemePalette.CORE_FOREST,
+            ThemePalette.MEADOW_ACTIVE,
+            ThemePalette.SOFT_MEADOW,
+            Color.WHITE,
+            true
+        );
         playButton.addActionListener(e -> menuPresenter.onPlayClicked(usernameField.getText()));
 
-        creditsButton = createRailButton("INFO & KREDIT", ThemePalette.MENU_BTN_DARK, ThemePalette.MENU_BTN_DARK_HOVER, ThemePalette.MENU_TEXT_LIGHT, false);
+        creditsButton = createMenuCardButton(
+            "Info & Kredit",
+            ThemePalette.SURFACE_SAGE,
+            ThemePalette.SOFT_MEADOW,
+            ThemePalette.INK_FOREST,
+            ThemePalette.INK_FOREST,
+            false
+        );
         creditsButton.addActionListener(e -> showCreditsDialog());
 
-        quitButton = createRailButton("QUIT", ThemePalette.MENU_BTN_DANGER, ThemePalette.MENU_BTN_DANGER_HOVER, ThemePalette.MENU_TEXT_LIGHT, false);
+        quitButton = createMenuCardButton(
+            "Quit",
+            ThemePalette.CORE_PYRO,
+            ThemePalette.CORE_PYRO_HOVER,
+            ThemePalette.INK_FOREST,
+            Color.WHITE,
+            false
+        );
         quitButton.addActionListener(e -> menuPresenter.onQuitClicked());
 
-        middleBlock.add(userLabel);
-        middleBlock.add(Box.createVerticalStrut(6));
-        middleBlock.add(usernameField);
-        middleBlock.add(Box.createVerticalStrut(6));
-        middleBlock.add(feedbackLabel);
-        middleBlock.add(Box.createVerticalStrut(18));
-        middleBlock.add(playButton);
-        middleBlock.add(Box.createVerticalStrut(12));
-        middleBlock.add(creditsButton);
-        middleBlock.add(Box.createVerticalStrut(12));
-        middleBlock.add(quitButton);
-        middleBlock.add(Box.createVerticalGlue());
+        menuCard.add(userLabel);
+        menuCard.add(Box.createVerticalStrut(6));
+        menuCard.add(usernameField);
+        menuCard.add(Box.createVerticalStrut(8));
+        menuCard.add(feedbackLabel);
+        menuCard.add(Box.createVerticalStrut(14));
+        menuCard.add(playButton);
+        menuCard.add(Box.createVerticalStrut(10));
+        menuCard.add(creditsButton);
+        menuCard.add(Box.createVerticalStrut(10));
+        menuCard.add(quitButton);
+        menuCard.add(Box.createVerticalStrut(16));
+        menuCard.add(buildCardAudioBar());
 
-        sidebar.add(topBlock, BorderLayout.NORTH);
-        sidebar.add(middleBlock, BorderLayout.CENTER);
-        sidebar.add(buildSidebarAudioBar(), BorderLayout.SOUTH);
-        return sidebar;
+        column.add(titlePlaque);
+        column.add(Box.createVerticalStrut(14));
+        column.add(menuCard);
+        column.add(Box.createVerticalGlue());
+        return column;
     }
 
-    // Membuat area sisi kanan yang menampilkan latar pemandangan hutan sekaligus kartu Leaderboard mengambang.
-    private JPanel buildRightLeaderboardArea() {
-        JPanel area = new JPanel(new BorderLayout());
-        area.setOpaque(false);
-        area.setBorder(BorderFactory.createEmptyBorder(38, 42, 44, 42));
+    // Membuat baris kontrol audio di bagian bawah kartu krem, dipisahkan garis jahit putus-putus.
+    private JPanel buildCardAudioBar() {
+        JPanel container = new JPanel();
+        container.setLayout(new BoxLayout(container, BoxLayout.Y_AXIS));
+        container.setOpaque(false);
+        container.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        // Kartu kaca gelap transparan untuk menampung tabel skor tachievement agar tetap kontras di atas pemandangan.
-        JPanel glassCard = new JPanel(new BorderLayout(0, 12)) {
+        JPanel dashedRule = new JPanel() {
             @Override
             protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
                 Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(ThemePalette.MENU_CARD_BG);
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 16, 16);
-                g2.setColor(new Color(0xF6, 0xC6, 0x5B, 110));
-                g2.setStroke(new BasicStroke(1.5f));
-                g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 16, 16);
+                g2.setColor(ThemePalette.WARM_PARCHMENT);
+                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1.0f, new float[] {5f, 4f}, 0f));
+                g2.drawLine(0, getHeight() / 2, getWidth(), getHeight() / 2);
                 g2.dispose();
             }
         };
-        glassCard.setOpaque(false);
-        glassCard.setBorder(BorderFactory.createEmptyBorder(20, 22, 20, 22));
+        dashedRule.setOpaque(false);
+        dashedRule.setPreferredSize(new Dimension(296, 8));
+        dashedRule.setMaximumSize(new Dimension(Integer.MAX_VALUE, 8));
+        dashedRule.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JPanel headerRow = new JPanel(new BorderLayout());
+        JLabel audioTitle = new JLabel("Audio Menu");
+        audioTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+        audioTitle.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        audioTitle.setForeground(ThemePalette.INK_PINE);
+
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        controls.setAlignmentX(Component.LEFT_ALIGNMENT);
+        controls.setOpaque(false);
+
+        muteMenuButton = createStyledButton("Mute", ThemePalette.CORE_HYDRO, Color.WHITE);
+        muteMenuButton.setPreferredSize(new Dimension(84, 32));
+        muteMenuButton.addActionListener(e -> {
+            soundManager.setMuted(!soundManager.isMuted());
+            syncMenuAudioWidgets();
+        });
+
+        volumeMenuSlider = new JSlider(0, 100, soundManager.getVolumePercent());
+        volumeMenuSlider.setOpaque(false);
+        volumeMenuSlider.setPreferredSize(new Dimension(142, 28));
+        volumeMenuSlider.setToolTipText("Volume Audio");
+        Border sliderNormal = BorderFactory.createEmptyBorder(2, 2, 2, 2);
+        Border sliderFocus = BorderFactory.createLineBorder(ThemePalette.ACCENT_AMBER, 2);
+        volumeMenuSlider.setBorder(sliderNormal);
+        volumeMenuSlider.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) {
+                volumeMenuSlider.setBorder(sliderFocus);
+            }
+
+            @Override
+            public void focusLost(FocusEvent e) {
+                volumeMenuSlider.setBorder(sliderNormal);
+            }
+        });
+        volumeMenuSlider.addChangeListener(e -> {
+            soundManager.setVolumePercent(volumeMenuSlider.getValue());
+            volumeValueLabel.setText(soundManager.getVolumePercent() + "%");
+        });
+
+        volumeValueLabel = new JLabel(soundManager.getVolumePercent() + "%");
+        volumeValueLabel.setFont(ThemePalette.FONT_HUD_NUM);
+        volumeValueLabel.setForeground(ThemePalette.INK_FOREST);
+
+        controls.add(muteMenuButton);
+        controls.add(volumeMenuSlider);
+        controls.add(volumeValueLabel);
+
+        container.add(dashedRule);
+        container.add(Box.createVerticalStrut(6));
+        container.add(audioTitle);
+        container.add(Box.createVerticalStrut(2));
+        container.add(controls);
+        return container;
+    }
+
+    // Membuat area kanan atas-tengah untuk kartu papan peringkat agar lanskap & bunker kanan bawah tetap lega.
+    private JPanel buildRightLeaderboardArea() {
+        JPanel area = new JPanel(new GridBagLayout());
+        area.setOpaque(false);
+
+        JPanel leaderboardCard = createWarmCreamCard();
+        leaderboardCard.setLayout(new BorderLayout(0, 10));
+        leaderboardCard.setBorder(BorderFactory.createEmptyBorder(18, 20, 18, 20));
+        leaderboardCard.setPreferredSize(new Dimension(560, 380));
+        leaderboardCard.setMinimumSize(new Dimension(460, 320));
+
+        JPanel headerRow = new JPanel(new BorderLayout(8, 0));
         headerRow.setOpaque(false);
 
-        JLabel tableTitle = new JLabel("LEADERBOARD PENJAGA HUTAN (tachievement)");
+        JLabel tableTitle = new JLabel("Papan Peringkat (tachievement)");
         tableTitle.setFont(ThemePalette.FONT_HEADER);
-        tableTitle.setForeground(ThemePalette.MENU_GOLD);
+        tableTitle.setForeground(ThemePalette.INK_PINE);
 
         JLabel tableHint = new JLabel("Klik baris untuk memilih pemain");
         tableHint.setFont(ThemePalette.FONT_SUBTITLE);
-        tableHint.setForeground(ThemePalette.MENU_TEXT_MUTED);
+        tableHint.setForeground(ThemePalette.INK_MUTED);
 
         headerRow.add(tableTitle, BorderLayout.WEST);
         headerRow.add(tableHint, BorderLayout.EAST);
 
-        glassCard.add(headerRow, BorderLayout.NORTH);
-        glassCard.add(buildTableStateSection(), BorderLayout.CENTER);
+        leaderboardCard.add(headerRow, BorderLayout.NORTH);
+        leaderboardCard.add(buildTableStateSection(), BorderLayout.CENTER);
 
-        // Posisikan kartu leaderboard dengan tinggi proporsional agar langit senja, bukit, dan rumput tetap luas terlihat.
-        glassCard.setPreferredSize(new Dimension(620, 350));
-        glassCard.setMaximumSize(new Dimension(760, 420));
-
-        JPanel spacerHolder = new JPanel(new GridBagLayout());
-        spacerHolder.setOpaque(false);
-        java.awt.GridBagConstraints gbc = new java.awt.GridBagConstraints();
+        GridBagConstraints gbc = new GridBagConstraints();
         gbc.gridx = 0;
         gbc.gridy = 0;
         gbc.weightx = 1.0;
         gbc.weighty = 1.0;
-        gbc.fill = java.awt.GridBagConstraints.HORIZONTAL;
-        gbc.anchor = java.awt.GridBagConstraints.CENTER;
-        spacerHolder.add(glassCard, gbc);
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.NORTH;
+        gbc.insets = new Insets(26, 8, 150, 30);
+        area.add(leaderboardCard, gbc);
 
-        area.add(spacerHolder, BorderLayout.CENTER);
         return area;
+    }
+
+    // Membuat kartu krem hangat standar (sudut 18px, border #17261C 2px, garis jahit putus-putus #D5C8A9).
+    private JPanel createWarmCreamCard() {
+        return new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth();
+                int h = getHeight();
+
+                g2.setColor(ThemePalette.WARM_CREAM);
+                g2.fillRoundRect(0, 0, w - 1, h - 1, 18, 18);
+
+                g2.setColor(ThemePalette.INK_FOREST);
+                g2.setStroke(new BasicStroke(2.0f));
+                g2.drawRoundRect(1, 1, w - 3, h - 3, 18, 18);
+
+                g2.setColor(ThemePalette.WARM_PARCHMENT);
+                Stroke dashed = new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1.0f, new float[] {6f, 5f}, 0f);
+                g2.setStroke(dashed);
+                g2.drawRoundRect(7, 7, w - 15, h - 15, 12, 12);
+                g2.dispose();
+            }
+        };
     }
 
     // Membuat bagian tabel skor lengkap dengan 4 state tampilan: Data, Loading, Empty, dan DB Error.
     private JPanel buildTableStateSection() {
         tableStatePanel.setOpaque(false);
 
-        // State 1: Data Table dengan vertical scroll sesuai wireframe soal.
         String[] columns = {"Username", "Achievement", "Destroyer", "Fire"};
         tableModel = new DefaultTableModel(columns, 0) {
             @Override
@@ -339,15 +497,14 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
         achievementTable.setFont(ThemePalette.FONT_BODY);
         achievementTable.setRowHeight(32);
         achievementTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        achievementTable.setBackground(ThemePalette.MENU_ROW_DARK);
-        achievementTable.setForeground(ThemePalette.MENU_TEXT_LIGHT);
+        achievementTable.setBackground(ThemePalette.WARM_CREAM);
+        achievementTable.setForeground(ThemePalette.INK_FOREST);
         achievementTable.setSelectionBackground(ThemePalette.ACCENT_AMBER);
         achievementTable.setSelectionForeground(ThemePalette.INK_FOREST);
-        achievementTable.setGridColor(new Color(0x30, 0x45, 0x38));
+        achievementTable.setGridColor(ThemePalette.WARM_PARCHMENT);
         achievementTable.setShowVerticalLines(false);
         achievementTable.setFillsViewportHeight(true);
 
-        // Warna sel bergantian gelap-hutan agar mudah dibaca dan serasi dengan sidebar menu.
         DefaultTableCellRenderer rowRenderer = new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
@@ -355,12 +512,27 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
                 Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
                 setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
                 setHorizontalAlignment(column == 0 ? SwingConstants.LEFT : SwingConstants.CENTER);
+                setFont(column == 0 ? ThemePalette.FONT_BODY : ThemePalette.FONT_TABLE_NUM);
+
+                Object rowNameObj = table.getModel().getValueAt(row, 0);
+                String rowName = rowNameObj != null ? rowNameObj.toString() : "";
+                boolean matchesInput = !highlightedUsername.isEmpty() && rowName.equalsIgnoreCase(highlightedUsername);
+
                 if (isSelected) {
                     c.setBackground(ThemePalette.ACCENT_AMBER);
                     c.setForeground(ThemePalette.INK_FOREST);
+                    if (column == 0) {
+                        setFont(ThemePalette.FONT_BTN);
+                    }
+                } else if (matchesInput) {
+                    c.setBackground(ThemePalette.SOFT_MEADOW);
+                    c.setForeground(ThemePalette.INK_FOREST);
+                    if (column == 0) {
+                        setFont(ThemePalette.FONT_BTN);
+                    }
                 } else {
-                    c.setBackground(row % 2 == 0 ? ThemePalette.MENU_ROW_DARK : ThemePalette.MENU_ROW_ALT);
-                    c.setForeground(ThemePalette.MENU_TEXT_LIGHT);
+                    c.setBackground(row % 2 == 0 ? ThemePalette.WARM_CREAM : ThemePalette.SURFACE_SAGE);
+                    c.setForeground(ThemePalette.INK_FOREST);
                 }
                 return c;
             }
@@ -371,66 +543,80 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
 
         JTableHeader header = achievementTable.getTableHeader();
         header.setFont(ThemePalette.FONT_HEADER);
-        header.setBackground(ThemePalette.MENU_HEADER_BG);
-        header.setForeground(ThemePalette.MENU_GOLD);
+        header.setBackground(ThemePalette.DEEP_PINE);
+        header.setForeground(ThemePalette.WARM_CREAM);
         header.setPreferredSize(new Dimension(header.getPreferredSize().width, 34));
         header.setReorderingAllowed(false);
 
-        // Memudahkan pemain memilih username yang sudah ada dengan mengklik baris tabel.
         achievementTable.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
-                int row = achievementTable.getSelectedRow();
-                if (row >= 0) {
-                    Object nameVal = tableModel.getValueAt(row, 0);
-                    if (nameVal != null) {
-                        usernameField.setText(nameVal.toString());
-                        feedbackLabel.setForeground(ThemePalette.MENU_GOLD);
-                        feedbackLabel.setText("<html>Pemain '" + nameVal + "' dipilih. Klik PLAY untuk mulai.</html>");
-                    }
-                }
+                selectHighlightedTableRow();
+            }
+        });
+        achievementTable.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "pickRow");
+        achievementTable.getActionMap().put("pickRow", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                selectHighlightedTableRow();
+                playButton.requestFocusInWindow();
             }
         });
 
-        JScrollPane scrollPane = new JScrollPane(achievementTable);
-        scrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
-        scrollPane.getViewport().setBackground(ThemePalette.MENU_ROW_DARK);
-        scrollPane.setBorder(BorderFactory.createLineBorder(new Color(0x3B, 0x52, 0x43), 1));
-        JPanel darkCorner = new JPanel();
-        darkCorner.setBackground(ThemePalette.MENU_HEADER_BG);
-        scrollPane.setCorner(JScrollPane.UPPER_RIGHT_CORNER, darkCorner);
+        tableScrollPane = new JScrollPane(achievementTable);
+        tableScrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
+        tableScrollPane.getViewport().setBackground(ThemePalette.WARM_CREAM);
+        Border scrollNormalBorder = BorderFactory.createLineBorder(ThemePalette.BORDER_SAGE, 1);
+        Border scrollFocusBorder = BorderFactory.createLineBorder(ThemePalette.ACCENT_AMBER, 2);
+        tableScrollPane.setBorder(scrollNormalBorder);
+
+        achievementTable.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) {
+                tableScrollPane.setBorder(scrollFocusBorder);
+            }
+
+            @Override
+            public void focusLost(FocusEvent e) {
+                tableScrollPane.setBorder(scrollNormalBorder);
+            }
+        });
+
+        JPanel pineCorner = new JPanel();
+        pineCorner.setBackground(ThemePalette.DEEP_PINE);
+        tableScrollPane.setCorner(JScrollPane.UPPER_RIGHT_CORNER, pineCorner);
 
         // State 2: Loading state.
         JPanel loadingCard = new JPanel(new GridBagLayout());
-        loadingCard.setBackground(ThemePalette.MENU_ROW_DARK);
-        loadingCard.setBorder(BorderFactory.createLineBorder(new Color(0x3B, 0x52, 0x43), 1));
-        loadingLabel = new JLabel("Memuat data tachievement dari MySQL...");
+        loadingCard.setBackground(ThemePalette.WARM_CREAM);
+        loadingCard.setBorder(BorderFactory.createLineBorder(ThemePalette.WARM_PARCHMENT, 1));
+        loadingLabel = new JLabel("Memuat data tachievement dari MySQL (dbecowarrior)...");
         loadingLabel.setFont(ThemePalette.FONT_BODY);
-        loadingLabel.setForeground(ThemePalette.MENU_TEXT_MUTED);
+        loadingLabel.setForeground(ThemePalette.INK_MUTED);
         loadingCard.add(loadingLabel);
 
         // State 3: Empty state.
         JPanel emptyCard = new JPanel(new GridBagLayout());
-        emptyCard.setBackground(ThemePalette.MENU_ROW_DARK);
-        emptyCard.setBorder(BorderFactory.createLineBorder(new Color(0x3B, 0x52, 0x43), 1));
-        JLabel emptyText = new JLabel("Belum ada data pemain di tabel tachievement. Masukkan username lalu klik PLAY.");
+        emptyCard.setBackground(ThemePalette.WARM_CREAM);
+        emptyCard.setBorder(BorderFactory.createLineBorder(ThemePalette.WARM_PARCHMENT, 1));
+        JLabel emptyText = new JLabel("<html><div style='text-align:center; width:400px;'>Belum ada data pemain di tabel tachievement.<br>Masukkan Username pada kartu di kiri lalu klik Play.</div></html>");
         emptyText.setFont(ThemePalette.FONT_BODY);
-        emptyText.setForeground(ThemePalette.MENU_TEXT_MUTED);
+        emptyText.setForeground(ThemePalette.INK_MUTED);
         emptyCard.add(emptyText);
 
-        // State 4: Database error state + tombol coba ulang.
+        // State 4: Database error state + tombol Coba Lagi.
         JPanel errorCard = new JPanel();
         errorCard.setLayout(new BoxLayout(errorCard, BoxLayout.Y_AXIS));
-        errorCard.setBackground(ThemePalette.MENU_ROW_DARK);
+        errorCard.setBackground(ThemePalette.WARM_CREAM);
         errorCard.setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(ThemePalette.CORE_PYRO, 2),
-            BorderFactory.createEmptyBorder(30, 24, 30, 24)
+            BorderFactory.createEmptyBorder(26, 20, 26, 20)
         ));
-        errorDetailLabel = new JLabel("Koneksi ke basis data gagal.");
+        errorDetailLabel = new JLabel("Koneksi ke basis data MySQL gagal.");
         errorDetailLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
         errorDetailLabel.setFont(ThemePalette.FONT_BODY);
-        errorDetailLabel.setForeground(ThemePalette.ACCENT_AMBER);
-        retryDbButton = createStyledButton("Coba Hubungkan Ulang", ThemePalette.CORE_HYDRO, Color.WHITE);
+        errorDetailLabel.setForeground(ThemePalette.CORE_PYRO);
+        retryDbButton = createStyledButton("Coba Lagi", ThemePalette.CORE_HYDRO, Color.WHITE);
         retryDbButton.setAlignmentX(Component.CENTER_ALIGNMENT);
         retryDbButton.addActionListener(e -> menuPresenter.loadAchievements());
         errorCard.add(Box.createVerticalGlue());
@@ -439,63 +625,72 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
         errorCard.add(retryDbButton);
         errorCard.add(Box.createVerticalGlue());
 
-        tableStatePanel.add(scrollPane, TABLE_DATA);
+        tableStatePanel.add(tableScrollPane, TABLE_DATA);
         tableStatePanel.add(loadingCard, TABLE_LOADING);
         tableStatePanel.add(emptyCard, TABLE_EMPTY);
         tableStatePanel.add(errorCard, TABLE_ERROR);
         return tableStatePanel;
     }
 
-    // Membuat bar kontrol audio ringkas di bagian bawah sidebar kiri (Mute, Slider Volume, dan Persentase).
-    private JPanel buildSidebarAudioBar() {
-        JPanel bar = new JPanel();
-        bar.setLayout(new BoxLayout(bar, BoxLayout.Y_AXIS));
-        bar.setOpaque(false);
-        bar.setBorder(BorderFactory.createCompoundBorder(
-            BorderFactory.createMatteBorder(1, 0, 0, 0, new Color(0xF6, 0xC6, 0x5B, 65)),
-            BorderFactory.createEmptyBorder(14, 0, 0, 0)
-        ));
-
-        JLabel audioTitle = new JLabel("AUDIO & MUSIK MENU");
-        audioTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
-        audioTitle.setFont(ThemePalette.FONT_HERO_SUB);
-        audioTitle.setForeground(ThemePalette.MENU_TEXT_MUTED);
-
-        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
-        controls.setAlignmentX(Component.LEFT_ALIGNMENT);
-        controls.setOpaque(false);
-
-        muteMenuButton = createStyledButton("Mute", ThemePalette.MENU_BTN_DARK, ThemePalette.MENU_TEXT_LIGHT);
-        muteMenuButton.setPreferredSize(new Dimension(82, 30));
-        muteMenuButton.addActionListener(e -> {
-            soundManager.setMuted(!soundManager.isMuted());
-            syncMenuAudioWidgets();
-        });
-
-        volumeMenuSlider = new JSlider(0, 100, soundManager.getVolumePercent());
-        volumeMenuSlider.setOpaque(false);
-        volumeMenuSlider.setPreferredSize(new Dimension(136, 26));
-        volumeMenuSlider.addChangeListener(e -> {
-            soundManager.setVolumePercent(volumeMenuSlider.getValue());
-            volumeValueLabel.setText(soundManager.getVolumePercent() + "%");
-        });
-
-        volumeValueLabel = new JLabel(soundManager.getVolumePercent() + "%");
-        volumeValueLabel.setFont(ThemePalette.FONT_HUD_NUM);
-        volumeValueLabel.setForeground(ThemePalette.MENU_GOLD);
-
-        controls.add(muteMenuButton);
-        controls.add(volumeMenuSlider);
-        controls.add(volumeValueLabel);
-
-        bar.add(audioTitle);
-        bar.add(Box.createVerticalStrut(4));
-        bar.add(controls);
-        return bar;
+    private void selectHighlightedTableRow() {
+        int row = achievementTable.getSelectedRow();
+        if (row >= 0) {
+            Object nameVal = tableModel.getValueAt(row, 0);
+            if (nameVal != null) {
+                usernameValidationError = false;
+                usernameField.setText(nameVal.toString());
+                usernameField.setBorder(usernameNormalBorder);
+            }
+        }
     }
 
-    // Membuat tombol penuh lebar sidebar dengan efek hover dan aksen garis dekoratif ala game indie modern.
-    private JButton createRailButton(String text, Color baseColor, Color hoverColor, Color fg, boolean primary) {
+    private void onUsernameTextChanged() {
+        usernameValidationError = false;
+        if (!usernameField.hasFocus()) {
+            usernameField.setBorder(usernameNormalBorder);
+        }
+        String typed = usernameField.getText().trim();
+        highlightedUsername = typed;
+
+        if (typed.isEmpty()) {
+            feedbackLabel.setForeground(ThemePalette.INK_MUTED);
+            feedbackLabel.setText("<html>Isi Username baru atau pilih baris dari papan peringkat.</html>");
+        } else {
+            Achievement matched = findCachedAchievement(typed);
+            if (matched != null) {
+                feedbackLabel.setForeground(ThemePalette.INK_PINE);
+                feedbackLabel.setText(
+                    "<html>Pangkat: <b>" + matched.getRankName() + "</b> | Subsidi awal: +"
+                        + matched.getStartingCoinSubsidy() + " Coin</html>"
+                );
+            } else {
+                feedbackLabel.setForeground(ThemePalette.INK_MUTED);
+                feedbackLabel.setText("<html>Pemain baru (Recruit). Klik Play untuk memulai.</html>");
+            }
+        }
+        if (achievementTable != null) {
+            achievementTable.repaint();
+        }
+    }
+
+    private Achievement findCachedAchievement(String username) {
+        for (Achievement item : cachedAchievements) {
+            if (item.getUsername() != null && item.getUsername().equalsIgnoreCase(username)) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    // Membuat tombol taktis di dalam kartu krem hangat dengan sorotan hover dan fokus keyboard #F5B041.
+    private JButton createMenuCardButton(
+        String text,
+        Color baseColor,
+        Color hoverColor,
+        Color hoverBorderColor,
+        Color fg,
+        boolean primary
+    ) {
         JButton btn = new JButton(text) {
             private boolean hovered = false;
 
@@ -513,38 +708,49 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
                         repaint();
                     }
                 });
+                addFocusListener(new FocusAdapter() {
+                    @Override
+                    public void focusGained(FocusEvent e) {
+                        repaint();
+                    }
+
+                    @Override
+                    public void focusLost(FocusEvent e) {
+                        repaint();
+                    }
+                });
             }
 
             @Override
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth();
+                int h = getHeight();
+                int radius = primary ? 10 : 8;
+
                 g2.setColor(hovered ? hoverColor : baseColor);
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 6, 6);
+                g2.fillRoundRect(1, 1, w - 3, h - 3, radius, radius);
 
-                Color borderCol = primary
-                    ? new Color(0xF6, 0xC6, 0x5B, hovered ? 240 : 170)
-                    : new Color(0xB8, 0xCE, 0xBC, hovered ? 160 : 75);
-                g2.setColor(borderCol);
-                g2.setStroke(new BasicStroke(primary ? 2.0f : 1.2f));
-                g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 6, 6);
+                if (hasFocus()) {
+                    g2.setColor(ThemePalette.ACCENT_AMBER);
+                    g2.setStroke(new BasicStroke(2.6f));
+                    g2.drawRoundRect(1, 1, w - 3, h - 3, radius, radius);
+                } else {
+                    g2.setColor(hovered ? hoverBorderColor : ThemePalette.INK_FOREST);
+                    g2.setStroke(new BasicStroke(hovered ? 2.2f : 1.8f));
+                    g2.drawRoundRect(1, 1, w - 3, h - 3, radius, radius);
+                }
 
-                // Garis ornamen kecil di kiri dan kanan tombol agar menyerupai referensi sidebar game.
-                int cy = getHeight() / 2;
-                g2.setColor(new Color(fg.getRed(), fg.getGreen(), fg.getBlue(), primary ? 190 : 120));
-                g2.drawLine(18, cy, 42, cy);
-                g2.drawLine(getWidth() - 42, cy, getWidth() - 18, cy);
-                g2.fillOval(42, cy - 2, 4, 4);
-                g2.fillOval(getWidth() - 46, cy - 2, 4, 4);
                 g2.dispose();
                 super.paintComponent(g);
             }
         };
         btn.setAlignmentX(Component.LEFT_ALIGNMENT);
-        int height = primary ? 48 : 42;
-        btn.setPreferredSize(new Dimension(288, height));
+        int height = primary ? 46 : 40;
+        btn.setPreferredSize(new Dimension(296, height));
         btn.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
-        btn.setFont(primary ? new java.awt.Font("Segoe UI", java.awt.Font.BOLD, 16) : ThemePalette.FONT_BTN);
+        btn.setFont(primary ? new Font("Segoe UI", Font.BOLD, 15) : ThemePalette.FONT_BTN);
         btn.setForeground(fg);
         btn.setContentAreaFilled(false);
         btn.setBorderPainted(false);
@@ -564,28 +770,24 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
         btn.setOpaque(true);
         btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         Border normal = BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(ThemePalette.BORDER_SAGE, 1),
+            BorderFactory.createLineBorder(ThemePalette.INK_FOREST, 1),
             BorderFactory.createEmptyBorder(6, 12, 6, 12)
         );
         applyFocusRing(btn, normal);
         return btn;
     }
 
-    // Memberikan garis bingkai fokus kontras saat pengguna berpindah komponen memakai tombol Tab.
+    // Memberikan garis bingkai fokus kontras (#F5B041) saat pengguna berpindah komponen memakai tombol Tab.
     private void applyFocusRing(JComponent comp, Border normalBorder) {
         comp.setBorder(normalBorder);
         Border focusedBorder = BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(ThemePalette.MENU_GOLD, 2),
+            BorderFactory.createLineBorder(ThemePalette.ACCENT_AMBER, 2),
             BorderFactory.createEmptyBorder(5, 11, 5, 11)
-        );
-        Border inputFocusBorder = BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(ThemePalette.MENU_GOLD, 2),
-            BorderFactory.createEmptyBorder(7, 11, 7, 11)
         );
         comp.addFocusListener(new FocusAdapter() {
             @Override
             public void focusGained(FocusEvent e) {
-                comp.setBorder((comp instanceof JTextField) ? inputFocusBorder : focusedBorder);
+                comp.setBorder(focusedBorder);
             }
 
             @Override
@@ -605,11 +807,11 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
     // Membuka dialog informasi aset, kontrol permainan, dan sumber kredit yang dapat ditutup via Esc.
     private void showCreditsDialog() {
         JDialog dialog = new JDialog(this, "Info dan Kredit Aset", true);
-        dialog.setSize(540, 360);
+        dialog.setSize(560, 380);
         dialog.setLocationRelativeTo(this);
 
         JPanel body = new JPanel(new BorderLayout(10, 10));
-        body.setBackground(ThemePalette.BG_MEADOW);
+        body.setBackground(ThemePalette.WARM_CREAM);
         body.setBorder(BorderFactory.createEmptyBorder(16, 18, 14, 18));
 
         JTextArea info = new JTextArea(
@@ -617,11 +819,11 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
             "Kredit Aset Visual (assets/images/ & assets/maps/):\n" +
             "- Peta Tiled (.tmj): Sprout Lands (Cup Nooble) di-upscale 2x (32x32).\n" +
             "- Karakter 4 Arah  : Digenerate penulis via PixelLab (Komandan, Ranger, PyroRunner).\n" +
-            "- Mesin/Bunker/Pohon: Digenerate penulis via skrip Python Pillow/Claude (Drone, Dozer, Meriam Garam, Bunker, Pohon 4 Tahap).\n" +
+            "- Mesin/Bunker/Pohon: Digenerate penulis via skrip Python Pillow (Drone, Dozer, Meriam Garam, Bunker, Pohon 4 Tahap).\n" +
             "- Animasi Api      : sanctumpixel (pack_effect_fire_column).\n" +
-            "- Animasi Air      : Pimen (Water Effect 2 - WaterBall & Impact).\n\n" +
+            "- Animasi Air      : Pimen (Water Effect 2: WaterBall & Impact).\n\n" +
             "Kredit Aset Audio (assets/sounds/):\n" +
-            "- BGM Menu         : Mixkit (Silent Descent - bgm_menu.wav).\n" +
+            "- BGM Menu         : Mixkit (Silent Descent: bgm_menu.wav).\n" +
             "- SFX Permainan    : sfx_shoot, sfx_fire_out, sfx_destroyer_hit, sfx_gameover.\n\n" +
             "Kontrol:\n" +
             "- WASD / Panah     : Gerakkan Komandan Eco Warrior (masuk sungai untuk isi ulang air).\n" +
@@ -632,6 +834,8 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
             "- Tombol [Space]   : Hentikan permainan, simpan skor ke tachievement, kembali ke Menu."
         );
         info.setEditable(false);
+        info.setLineWrap(true);
+        info.setWrapStyleWord(true);
         info.setFont(ThemePalette.FONT_BODY);
         info.setBackground(ThemePalette.SURFACE_SAGE);
         info.setForeground(ThemePalette.INK_FOREST);
@@ -667,11 +871,14 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
     // Mengisi seluruh baris tachievement ke JTable atau menampilkan Empty State jika kosong.
     @Override
     public void showAchievements(List<Achievement> list) {
+        cachedAchievements.clear();
         tableModel.setRowCount(0);
         if (list == null || list.isEmpty()) {
             tableCards.show(tableStatePanel, TABLE_EMPTY);
+            onUsernameTextChanged();
             return;
         }
+        cachedAchievements.addAll(list);
         for (Achievement item : list) {
             tableModel.addRow(new Object[] {
                 item.getUsername(),
@@ -681,21 +888,24 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
             });
         }
         tableCards.show(tableStatePanel, TABLE_DATA);
+        onUsernameTextChanged();
     }
 
-    // Menampilkan pesan error koneksi database lengkap dengan tombol Coba Hubungkan Ulang.
+    // Menampilkan pesan error koneksi database lengkap dengan tombol Coba Lagi.
     @Override
     public void showDatabaseError(String errorMessage) {
-        errorDetailLabel.setText("<html><div style='text-align:center; width:460px;'>" + errorMessage + "</div></html>");
+        errorDetailLabel.setText("<html><div style='text-align:center; width:420px;'>" + errorMessage + "</div></html>");
         tableCards.show(tableStatePanel, TABLE_ERROR);
-        feedbackLabel.setForeground(ThemePalette.ACCENT_AMBER);
-        feedbackLabel.setText("<html>Basis data tidak dapat diakses.</html>");
+        feedbackLabel.setForeground(ThemePalette.CORE_PYRO);
+        feedbackLabel.setText("<html>Basis data MySQL tidak dapat diakses.</html>");
     }
 
     // Menampilkan peringatan validasi jika username belum diisi lalu memfokuskan input kembali.
     @Override
     public void showValidationError(String errorMessage) {
-        feedbackLabel.setForeground(new Color(0xFF, 0x8A, 0x70));
+        usernameValidationError = true;
+        usernameField.setBorder(usernameErrorBorder);
+        feedbackLabel.setForeground(ThemePalette.CORE_PYRO);
         feedbackLabel.setText("<html>" + errorMessage + "</html>");
         usernameField.requestFocusInWindow();
     }
@@ -704,7 +914,9 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
     @Override
     public void openGameArena(Achievement activePlayer) {
         menuBackdrop.stopAmbientAnimation();
-        feedbackLabel.setForeground(ThemePalette.MENU_TEXT_MUTED);
+        usernameValidationError = false;
+        usernameField.setBorder(usernameNormalBorder);
+        feedbackLabel.setForeground(ThemePalette.INK_PINE);
         feedbackLabel.setText("<html>Pemain aktif: " + activePlayer.getUsername() + " (" + activePlayer.getRankName() + ")</html>");
 
         ProsesGame prosesGame = new ProsesGame(arenaPanel);
@@ -759,38 +971,60 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
         System.exit(0);
     }
 
-    // Panel latar pemandangan hutan senja beranimasi ringan (atau gambar menu_bg.png opsional jika tersedia).
+    // Mencari file aset gambar dari direktori kerja src/ maupun root repositori.
+    private static File resolveAssetFile(String relativePath) {
+        File direct = new File(relativePath);
+        if (direct.exists() && direct.isFile()) {
+            return direct;
+        }
+        File fromRoot = new File("src/" + relativePath);
+        if (fromRoot.exists() && fromRoot.isFile()) {
+            return fromRoot;
+        }
+        return direct;
+    }
+
+    // Panel latar pemandangan hutan hijau cerah alami dengan bukit berlapis, pepohonan, dan markas Eco Bunker.
     private static final class ScenicMenuBackdrop extends JPanel {
         private BufferedImage customBg;
-        private BufferedImage treeSprite;
+        private BufferedImage healthyTreeSprite;
+        private BufferedImage bunkerEcoSprite;
         private final Timer ambientTimer;
         private double animTick = 0.0;
 
         ScenicMenuBackdrop() {
             setOpaque(true);
-            loadOptionalBackdropImages();
-            ambientTimer = new Timer(40, e -> {
+            loadBackdropSprites();
+            ambientTimer = new Timer(45, e -> {
                 animTick += 0.04;
                 repaint();
             });
         }
 
-        // Memuat gambar menu_bg.png opsional atau sprite pohon untuk memperkaya siluet hutan latar.
-        private void loadOptionalBackdropImages() {
+        // Memuat sprite bunker_eco.png dan frame pohon sehat dari tree_states.png untuk sisi kanan bawah.
+        private void loadBackdropSprites() {
             try {
-                File bgFile = new File("assets/images/menu_bg.png");
+                File bgFile = resolveAssetFile("assets/images/menu_bg.png");
                 if (bgFile.exists() && bgFile.isFile()) {
                     customBg = ImageIO.read(bgFile);
                 }
-                File treeFile = new File("assets/images/tree.png");
+                File treeFile = resolveAssetFile("assets/images/tree_states.png");
                 if (treeFile.exists() && treeFile.isFile()) {
-                    treeSprite = ImageIO.read(treeFile);
+                    BufferedImage treeSheet = ImageIO.read(treeFile);
+                    if (treeSheet != null && treeSheet.getWidth() >= 64) {
+                        int frameW = treeSheet.getWidth() / 4;
+                        healthyTreeSprite = treeSheet.getSubimage(0, 0, frameW, treeSheet.getHeight());
+                    }
+                }
+                File bunkerFile = resolveAssetFile("assets/images/bunker_eco.png");
+                if (bunkerFile.exists() && bunkerFile.isFile()) {
+                    bunkerEcoSprite = ImageIO.read(bunkerFile);
                 }
             } catch (Exception ignored) {
             }
         }
 
-        // Menyalakan animasi partikel cahaya senja saat berada di Menu Utama.
+        // Menyalakan animasi ambien ringan (awan dan rumput lembut) saat berada di Menu Utama.
         void startAmbientAnimation() {
             if (!ambientTimer.isRunning()) {
                 ambientTimer.start();
@@ -819,55 +1053,53 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
                 return;
             }
 
-            // 1. Gradasi langit senja keemasan terinspirasi referensi Arcane Blast dan Cessation.
-            GradientPaint skyTop = new GradientPaint(0, 0, new Color(0xD8, 0x6C, 0x52), 0, (int) (h * 0.52), new Color(0xF6, 0xB8, 0x56));
-            g2.setPaint(skyTop);
-            g2.fillRect(0, 0, w, (int) (h * 0.56));
+            // 1. Langit mint hangat hutan siang (#CDECD8 -> #A8DFBA) sesuai UI.md.
+            GradientPaint skyGrad = new GradientPaint(
+                0, 0, ThemePalette.SUNLIT_MIST,
+                0, (int) (h * 0.72), ThemePalette.MINT_CANOPY
+            );
+            g2.setPaint(skyGrad);
+            g2.fillRect(0, 0, w, h);
 
-            GradientPaint skyLow = new GradientPaint(0, (int) (h * 0.50), new Color(0xF6, 0xB8, 0x56), 0, h, new Color(0xF8, 0xE2, 0x9C));
-            g2.setPaint(skyLow);
-            g2.fillRect(0, (int) (h * 0.50), w, h - (int) (h * 0.50));
-
-            // 2. Cahaya matahari hangat di sisi kanan atas.
-            float sunX = w * 0.78f;
-            float sunY = h * 0.24f;
-            float sunRadius = Math.max(w, h) * 0.42f;
+            // 2. Cahaya matahari lembut di kanan atas menembus kanopi hutan.
+            float sunX = w * 0.84f;
+            float sunY = h * 0.14f;
+            float sunRadius = Math.max(w, h) * 0.40f;
             RadialGradientPaint sunGlow = new RadialGradientPaint(
                 new Point2D.Float(sunX, sunY),
                 sunRadius,
-                new float[] {0.0f, 0.28f, 0.65f, 1.0f},
+                new float[] {0.0f, 0.30f, 0.70f, 1.0f},
                 new Color[] {
-                    new Color(0xFF, 0xFA, 0xD2, 235),
-                    new Color(0xFF, 0xDD, 0x7A, 155),
-                    new Color(0xF5, 0xA8, 0x45, 55),
-                    new Color(0xF5, 0xA8, 0x45, 0)
+                    new Color(0xFF, 0xFD, 0xE6, 220),
+                    new Color(0xF5, 0xEC, 0xB8, 120),
+                    new Color(0xCD, 0xEC, 0xD8, 45),
+                    new Color(0xCD, 0xEC, 0xD8, 0)
                 }
             );
             g2.setPaint(sunGlow);
             g2.fillRect(0, 0, w, h);
 
-            // 3. Awan lembut bergerak pelan melintasi langit.
-            double cloudDrift = (animTick * 6.0) % (w + 300);
-            g2.setColor(new Color(0xFF, 0xF5, 0xDC, 105));
-            drawCloud(g2, (int) ((w * 0.42 + cloudDrift * 0.35) % (w + 260)) - 130, (int) (h * 0.16), 1.15);
-            drawCloud(g2, (int) ((w * 0.72 + cloudDrift * 0.22) % (w + 260)) - 130, (int) (h * 0.28), 0.85);
+            // 3. Awan putih lembut bergerak perlahan melintasi langit mint.
+            double cloudDrift = (animTick * 5.0) % (w + 320);
+            g2.setColor(new Color(255, 255, 255, 138));
+            drawCloud(g2, (int) ((w * 0.44 + cloudDrift * 0.30) % (w + 260)) - 130, (int) (h * 0.12), 1.08);
+            drawCloud(g2, (int) ((w * 0.72 + cloudDrift * 0.20) % (w + 260)) - 130, (int) (h * 0.22), 0.82);
 
-            // 4. Lapisan pegunungan dan perbukitan hutan berjarak (kedalaman atmosfer).
-            drawHillLayer(g2, w, h, 0.66, 0.08, 0.0, new Color(0x9A, 0x7B, 0x5C, 175));
-            drawHillLayer(g2, w, h, 0.73, 0.07, 1.8, new Color(0x4E, 0x6A, 0x4B, 225));
-            drawHillLayer(g2, w, h, 0.82, 0.05, 3.3, new Color(0x25, 0x47, 0x30, 248));
+            // 4. Lapisan bukit & kanopi hijau cerah (#8BCF55 -> #4F9D48 -> #2B6834).
+            drawHillLayer(g2, w, h, 0.62, 0.06, 0.4, ThemePalette.FOLIAGE_LIGHT);
+            drawHillLayer(g2, w, h, 0.71, 0.055, 2.0, ThemePalette.FOLIAGE_MID);
+            drawHillLayer(g2, w, h, 0.80, 0.045, 3.6, ThemePalette.FOLIAGE_DARK);
 
-            // 5. Siluet deretan pohon cemara di kaki bukit dan padang rumput depan.
-            drawForestSilhouette(g2, w, h);
+            // 5. Deretan kanopi pohon hutan, padang rumput depan, serta markas Eco Bunker & Pohon di kanan bawah.
+            drawForestAndBaseScene(g2, w, h);
 
-            // 6. Ranting dedaunan atas di sudut kanan atas dan partikel kunang-kunang hangat.
-            drawTopCanopyAccent(g2, w, h);
-            drawFloatingFireflies(g2, w, h);
+            // 6. Ranting kanopi hijau segar di sudut kanan atas dan partikel cahaya daun lembut.
+            drawTopCanopyAccent(g2, w);
+            drawSunlitPollen(g2, w, h);
 
             g2.dispose();
         }
 
-        // Menggambar gambar latar opsional memenuhi seluruh panel tanpa gepeng (mode cover).
         private void drawCoverImage(Graphics2D g2, BufferedImage img, int w, int h) {
             double scale = Math.max(w / (double) img.getWidth(), h / (double) img.getHeight());
             int dw = (int) Math.round(img.getWidth() * scale);
@@ -877,22 +1109,20 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
             g2.drawImage(img, dx, dy, dw, dh, null);
         }
 
-        // Menggambar satu gugusan awan lembut.
         private void drawCloud(Graphics2D g2, int x, int y, double s) {
-            g2.fillOval(x, y, (int) (130 * s), (int) (34 * s));
+            g2.fillOval(x, y, (int) (132 * s), (int) (34 * s));
             g2.fillOval(x + (int) (26 * s), y - (int) (14 * s), (int) (88 * s), (int) (36 * s));
-            g2.fillOval(x + (int) (66 * s), y - (int) (6 * s), (int) (90 * s), (int) (30 * s));
+            g2.fillOval(x + (int) (68 * s), y - (int) (6 * s), (int) (90 * s), (int) (30 * s));
         }
 
-        // Menggambar kontur perbukitan bergelombang untuk efek kedalaman panorama.
         private void drawHillLayer(Graphics2D g2, int w, int h, double baseYRatio, double ampRatio, double phase, Color color) {
-            int points = 42;
+            int points = 44;
             int[] xs = new int[points + 2];
             int[] ys = new int[points + 2];
             for (int i = 0; i < points; i++) {
                 double t = i / (double) (points - 1);
                 xs[i] = (int) Math.round(t * w);
-                double wave = Math.sin(t * Math.PI * 2.4 + phase) * 0.65 + Math.cos(t * Math.PI * 4.2 + phase) * 0.35;
+                double wave = Math.sin(t * Math.PI * 2.3 + phase) * 0.65 + Math.cos(t * Math.PI * 4.1 + phase) * 0.35;
                 ys[i] = (int) Math.round(h * (baseYRatio + wave * ampRatio));
             }
             xs[points] = w;
@@ -903,55 +1133,80 @@ public class TampilMenu extends JFrame implements KontrakView.MenuView {
             g2.fillPolygon(xs, ys, points + 2);
         }
 
-        // Menggambar deretan siluet pohon dan helaian rumput bergoyang di bagian bawah layar.
-        private void drawForestSilhouette(Graphics2D g2, int w, int h) {
-            int grassTop = (int) (h * 0.87);
-            if (treeSprite != null) {
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-                int[] tx = {(int) (w * 0.38), (int) (w * 0.45), (int) (w * 0.86), (int) (w * 0.92)};
-                for (int x : tx) {
-                    g2.drawImage(treeSprite, x, grassTop - 58, 64, 64, null);
-                }
-            }
+        private void drawForestAndBaseScene(Graphics2D g2, int w, int h) {
+            int grassTop = (int) (h * 0.85);
 
-            GradientPaint meadow = new GradientPaint(0, grassTop, new Color(0x3B, 0x6B, 0x35), 0, h, new Color(0x16, 0x2F, 0x1D));
+            // Padang rumput depan dengan gradasi hijau cerah ke hijau hutan.
+            GradientPaint meadow = new GradientPaint(0, grassTop, ThemePalette.FOLIAGE_MID, 0, h, ThemePalette.FOLIAGE_DARK);
             g2.setPaint(meadow);
             g2.fillRect(0, grassTop, w, h - grassTop);
 
-            // Helaian rumput depan yang bergoyang lembut mengikuti angin senja.
+            g2.setColor(ThemePalette.DEEP_PINE);
+            g2.setStroke(new BasicStroke(2.0f));
+            g2.drawLine(0, grassTop, w, grassTop);
+
+            // Gambar sprite tree_states.png (kondisi sehat) dan bunker_eco.png di sisi kanan bawah dengan Nearest-Neighbor.
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+
+            int bunkerSize = Math.max(120, Math.min(156, h / 4));
+            int bunkerX = w - bunkerSize - 56;
+            int bunkerY = grassTop - bunkerSize + 24;
+
+            if (healthyTreeSprite != null) {
+                int treeSize = Math.max(76, Math.min(96, h / 7));
+                int[] treePositions = {
+                    Math.max(400, (int) (w * 0.42)),
+                    Math.max(470, (int) (w * 0.49)),
+                    bunkerX - treeSize - 12,
+                    w - treeSize - 14
+                };
+                for (int i = 0; i < treePositions.length; i++) {
+                    int tx = treePositions[i];
+                    int ty = grassTop - treeSize + 10 + (i % 2) * 4;
+                    if (tx > 370 && tx + treeSize <= w) {
+                        g2.drawImage(healthyTreeSprite, tx, ty, treeSize, treeSize, null);
+                    }
+                }
+            }
+
+            if (bunkerEcoSprite != null && bunkerX > 380) {
+                g2.setColor(new Color(0x17, 0x26, 0x1C, 55));
+                g2.fillOval(bunkerX + 10, bunkerY + bunkerSize - 16, bunkerSize - 20, 16);
+                g2.drawImage(bunkerEcoSprite, bunkerX, bunkerY, bunkerSize, bunkerSize, null);
+            }
+
+            // Helaian rumput depan yang bergoyang lembut mengikuti angin.
             g2.setStroke(new BasicStroke(2.2f));
-            for (int x = 350; x < w; x += 14) {
-                double sway = Math.sin(animTick * 1.8 + x * 0.05) * 5.0;
-                int bladeH = 18 + (x * 13) % 24;
-                g2.setColor((x % 28 == 0) ? new Color(0x6D, 0x9C, 0x3C, 190) : new Color(0x28, 0x52, 0x29, 210));
+            for (int x = 370; x < w; x += 15) {
+                double sway = Math.sin(animTick * 1.6 + x * 0.05) * 4.0;
+                int bladeH = 14 + (x * 13) % 20;
+                g2.setColor((x % 30 == 0) ? ThemePalette.FOLIAGE_LIGHT : ThemePalette.CORE_FOREST);
                 g2.drawLine(x, h, (int) (x + sway), h - bladeH);
             }
         }
 
-        // Menggambar aksen dedaunan di sudut kanan atas untuk membingkai layar seperti referensi.
-        private void drawTopCanopyAccent(Graphics2D g2, int w, int h) {
-            g2.setColor(new Color(0x24, 0x4A, 0x2A, 220));
-            for (int i = 0; i < 8; i++) {
-                int lx = w - 35 - i * 32;
-                int ly = -12 + (i % 3) * 14;
-                g2.fillOval(lx, ly, 58, 36);
+        private void drawTopCanopyAccent(Graphics2D g2, int w) {
+            g2.setColor(new Color(0x2B, 0x68, 0x34, 210));
+            for (int i = 0; i < 7; i++) {
+                int lx = w - 40 - i * 34;
+                int ly = -14 + (i % 3) * 12;
+                g2.fillOval(lx, ly, 58, 34);
             }
-            g2.setColor(new Color(0x47, 0x7A, 0x38, 175));
+            g2.setColor(new Color(0x4F, 0x9D, 0x48, 195));
             for (int i = 0; i < 5; i++) {
-                int lx = w - 60 - i * 42;
-                int ly = 4 + (i % 2) * 16;
+                int lx = w - 62 - i * 40;
+                int ly = 2 + (i % 2) * 14;
                 g2.fillOval(lx, ly, 44, 26);
             }
         }
 
-        // Menggambar partikel cahaya hangat melayang pelan di atas hutan.
-        private void drawFloatingFireflies(Graphics2D g2, int w, int h) {
-            for (int i = 0; i < 16; i++) {
-                double px = 360 + ((i * 97 + animTick * (10 + (i % 5) * 3)) % Math.max(200, w - 380));
-                double py = h * (0.20 + (i % 7) * 0.10) + Math.sin(animTick * 1.4 + i) * 12.0;
-                int alpha = 110 + (int) (Math.sin(animTick * 2.5 + i * 1.7) * 70);
-                int r = 3 + (i % 3);
-                g2.setColor(new Color(0xFF, 0xEE, 0x9C, Math.max(40, Math.min(230, alpha))));
+        private void drawSunlitPollen(Graphics2D g2, int w, int h) {
+            for (int i = 0; i < 12; i++) {
+                double px = 390 + ((i * 97 + animTick * (8 + (i % 4) * 2)) % Math.max(200, w - 410));
+                double py = h * (0.22 + (i % 6) * 0.10) + Math.sin(animTick * 1.2 + i) * 10.0;
+                int alpha = 95 + (int) (Math.sin(animTick * 2.0 + i * 1.5) * 50);
+                int r = 3 + (i % 2);
+                g2.setColor(new Color(0xFF, 0xFA, 0xD2, Math.max(40, Math.min(185, alpha))));
                 g2.fillOval((int) px, (int) py, r, r);
             }
         }

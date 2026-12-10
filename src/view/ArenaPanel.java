@@ -373,7 +373,7 @@ public class ArenaPanel extends JPanel implements KontrakView.GameView {
             "icon_upgrade_refill.png", "icon_upgrade_heal.png"
         };
         for (String name : iconNames) {
-            File f = new File("assets/images/" + name);
+            File f = resolveAssetFile("assets/images/" + name);
             if (f.exists() && f.isFile()) {
                 try {
                     optionalIcons.put(name, ImageIO.read(f));
@@ -383,8 +383,20 @@ public class ArenaPanel extends JPanel implements KontrakView.GameView {
         }
     }
 
+    private static File resolveAssetFile(String relativePath) {
+        File direct = new File(relativePath);
+        if (direct.exists() && direct.isFile()) {
+            return direct;
+        }
+        File fromRoot = new File("src/" + relativePath);
+        if (fromRoot.exists() && fromRoot.isFile()) {
+            return fromRoot;
+        }
+        return direct;
+    }
+
     private BufferedImage[] loadHorizontalSheet(String fileName, int frameCount) {
-        File f = new File("assets/images/" + fileName);
+        File f = resolveAssetFile("assets/images/" + fileName);
         if (!f.exists() || !f.isFile() || frameCount <= 0) {
             return null;
         }
@@ -579,15 +591,36 @@ public class ArenaPanel extends JPanel implements KontrakView.GameView {
         g2.drawRect(1, 1, LOGICAL_WIDTH - 2, LOGICAL_HEIGHT - 2);
     }
 
-    // Menandai area sungai dengan garis riak halus agar pemain tahu lokasi isi ulang tangki air.
+    // Menandai area sungai dengan riak air kecil 6-8 px dan kilau air natural sebagai petunjuk isi ulang.
     private void drawRiverHints(Graphics2D g2) {
         long t = System.currentTimeMillis();
-        g2.setStroke(new BasicStroke(1.5f));
+        g2.setStroke(new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         for (TiledMapData.RiverZone rz : snapshot.riverZones) {
-            g2.setColor(new Color(255, 255, 255, 115));
-            int shift = (int) ((t / 280) % 10);
-            int midY = (int) (rz.y + rz.height * 0.5);
-            g2.drawLine((int) rz.x + 8 + shift, midY, (int) (rz.x + rz.width - 14), midY);
+            int rw = (int) Math.round(rz.width);
+            int rh = (int) Math.round(rz.height);
+            if (rw < 20 || rh < 16) {
+                continue;
+            }
+            int rx0 = (int) Math.round(rz.x);
+            int ry0 = (int) Math.round(rz.y);
+            int rippleCount = Math.max(2, Math.min(5, rw / 36));
+            for (int i = 0; i < rippleCount; i++) {
+                double phase = (t / 420.0) + i * 1.45 + rx0 * 0.03;
+                int spanX = Math.max(12, rw - 22);
+                int rpx = rx0 + 8 + ((i * 34 + (int) Math.round(Math.sin(phase) * 4.0) + spanX) % spanX);
+                int rpy = ry0 + 7 + ((i * 19 + (int) Math.round(Math.cos(phase * 0.8) * 2.0)) % Math.max(8, rh - 14));
+                int rippleW = 6 + (i % 3); // panjang riak 6-8 px
+                int alpha = 85 + (int) Math.round(35 * Math.sin(phase));
+                g2.setColor(new Color(235, 250, 255, Math.max(55, Math.min(140, alpha))));
+                g2.drawArc(rpx, rpy, rippleW, 4, 15, 150);
+
+                if (i % 2 == 0) {
+                    int glintX = rx0 + 10 + ((i * 41 + 17) % Math.max(10, rw - 16));
+                    int glintY = ry0 + 6 + ((i * 23 + 9) % Math.max(8, rh - 12));
+                    g2.setColor(new Color(255, 255, 255, Math.max(60, Math.min(155, alpha + 15))));
+                    g2.fillOval(glintX, glintY, 2, 2);
+                }
+            }
         }
     }
 
@@ -619,7 +652,7 @@ public class ArenaPanel extends JPanel implements KontrakView.GameView {
                 else if (burn >= 0.50) stateIdx = 2;
                 else if (burn >= 0.22) stateIdx = 1;
 
-                int size = 60;
+                int size = 58;
                 g2.drawImage(treeStateFrames[stateIdx], cx - size / 2, cy - size / 2 - 4, size, size, null);
             } else {
                 g2.setColor(new Color(0x17, 0x26, 0x1C, 55));
@@ -717,7 +750,7 @@ public class ArenaPanel extends JPanel implements KontrakView.GameView {
             g2.fillOval(cx - 18, cy + 14, 36, 11);
 
             BufferedImage[] sheet = isDozer ? dozerFrames[dirIdx] : runnerFrames[dirIdx];
-            int drawSize = isDozer ? 58 : 56;
+            int drawSize = isDozer ? 58 : 52;
             if (sheet != null && sheet.length > 0) {
                 int idx = (int) (((t / (isDozer ? 130L : 85L)) + Math.abs(cx / 10)) % sheet.length);
                 g2.drawImage(sheet[idx], cx - drawSize / 2, cy - drawSize / 2, drawSize, drawSize, null);
@@ -754,6 +787,9 @@ public class ArenaPanel extends JPanel implements KontrakView.GameView {
                 g2.setColor(new Color(0xF5, 0xB0, 0x41, 210));
                 g2.setStroke(new BasicStroke(2.2f));
                 g2.drawOval(cx - 20, cy + 8, 40, 14);
+            } else if (isDrone) {
+                g2.setColor(new Color(0x17, 0x26, 0x1C, 50));
+                g2.fillOval(cx - 12, cy + 10, 24, 8);
             } else {
                 g2.setColor(new Color(0x17, 0x26, 0x1C, 60));
                 g2.fillOval(cx - 16, cy + 12, 32, 10);
@@ -762,15 +798,15 @@ public class ArenaPanel extends JPanel implements KontrakView.GameView {
             if (isCommander && commanderFrames[dirIdx] != null) {
                 BufferedImage[] sheet = commanderFrames[dirIdx];
                 int idx = ew.isMoving() ? ((int) ew.getWalkPhase()) % sheet.length : 0;
-                g2.drawImage(sheet[idx], cx - 28, cy - 30, 56, 56, null);
+                g2.drawImage(sheet[idx], cx - 26, cy - 28, 52, 52, null);
             } else if (isDrone && droneFrames != null) {
                 int idx = (int) ((t / 80L) % droneFrames.length);
                 int bob = (int) Math.round(Math.sin(ew.getRotorPhase() * 0.4) * 2.5);
-                g2.drawImage(droneFrames[idx], cx - 26, cy - 28 + bob, 52, 52, null);
+                g2.drawImage(droneFrames[idx], cx - 18, cy - 20 + bob, 36, 36, null);
             } else if (rangerFrames[dirIdx] != null) {
                 BufferedImage[] sheet = rangerFrames[dirIdx];
                 int idx = ew.isMoving() ? ((int) ew.getWalkPhase()) % sheet.length : 0;
-                g2.drawImage(sheet[idx], cx - 28, cy - 30, 56, 56, null);
+                g2.drawImage(sheet[idx], cx - 26, cy - 28, 52, 52, null);
             } else {
                 g2.setColor(ThemePalette.CORE_HYDRO);
                 g2.fillOval(cx - 16, cy - 16, 32, 32);
@@ -789,9 +825,11 @@ public class ArenaPanel extends JPanel implements KontrakView.GameView {
             g2.fillRect(bx + 1, by + 1, (int) Math.round((bw - 2) * Math.max(0.0, Math.min(1.0, ratio))), 4);
 
             if (ew.isRefilling()) {
+                g2.setColor(new Color(0x17, 0x26, 0x1C, 220));
+                g2.fillRoundRect(cx - 20, cy - 39, 40, 13, 4, 4);
                 g2.setFont(new Font("Segoe UI", Font.BOLD, 9));
                 g2.setColor(Color.WHITE);
-                g2.drawString("ISI AIR", cx - 16, cy - 32);
+                g2.drawString("ISI AIR", cx - 16, cy - 29);
             }
         }
     }
@@ -1027,7 +1065,7 @@ public class ArenaPanel extends JPanel implements KontrakView.GameView {
 
         // Strip harga di bagian bawah kartu.
         Rectangle btn = new Rectangle(rect.x + 6, rect.y + 57, rect.width - 12, 16);
-        g2.setColor(affordable ? ThemePalette.CORE_HYDRO : new Color(0x9A, 0xA8, 0x9E));
+        g2.setColor(affordable ? ThemePalette.CORE_HYDRO : ThemePalette.BORDER_SAGE);
         g2.fillRoundRect(btn.x, btn.y, btn.width, btn.height, 5, 5);
         g2.setFont(FONT_DOCK_PRICE);
         g2.setColor(Color.WHITE);
@@ -1068,7 +1106,7 @@ public class ArenaPanel extends JPanel implements KontrakView.GameView {
 
         String cta = ready ? "TEKAN [E]" : "ISI VIA GARAM";
         Rectangle btn = new Rectangle(rect.x + 6, rect.y + 52, rect.width - 12, 19);
-        g2.setColor(ready ? ThemePalette.ACCENT_AMBER : new Color(0x9A, 0xA8, 0x9E));
+        g2.setColor(ready ? ThemePalette.ACCENT_AMBER : ThemePalette.BORDER_SAGE);
         g2.fillRoundRect(btn.x, btn.y, btn.width, btn.height, 5, 5);
         g2.setFont(new Font("Segoe UI", Font.BOLD, 10));
         g2.setColor(ready ? ThemePalette.INK_FOREST : Color.WHITE);
@@ -1186,14 +1224,14 @@ public class ArenaPanel extends JPanel implements KontrakView.GameView {
 
         // Tombol harga Coin di bagian bawah kartu.
         Rectangle priceRect = new Rectangle(r.x + 18, r.y + 176, r.width - 36, 30);
-        g2.setColor(canBuy ? ThemePalette.ACCENT_AMBER : new Color(0x5E, 0x6D, 0x77));
+        g2.setColor(canBuy ? ThemePalette.ACCENT_AMBER : ThemePalette.BORDER_SAGE);
         g2.fillRoundRect(priceRect.x, priceRect.y, priceRect.width, priceRect.height, 7, 7);
         g2.setColor(ThemePalette.INK_FOREST);
         g2.setStroke(new BasicStroke(1.5f));
         g2.drawRoundRect(priceRect.x, priceRect.y, priceRect.width, priceRect.height, 7, 7);
 
         g2.setFont(new Font("Consolas", Font.BOLD, 13));
-        g2.setColor(canBuy ? ThemePalette.INK_FOREST : Color.LIGHT_GRAY);
+        g2.setColor(canBuy ? ThemePalette.INK_FOREST : ThemePalette.WARM_CREAM);
         String costStr = "BELI " + cost + " C";
         FontMetrics cfm = g2.getFontMetrics();
         g2.drawString(costStr, priceRect.x + (priceRect.width - cfm.stringWidth(costStr)) / 2, priceRect.y + 20);

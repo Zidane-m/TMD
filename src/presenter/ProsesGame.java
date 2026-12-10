@@ -16,6 +16,7 @@ import model.EcoCommander;
 import model.EcoWarrior;
 import model.FireSpot;
 import model.FloatingText;
+import model.GridPathfinder;
 import model.HeavyDozer;
 import model.HydroDrone;
 import model.PyroRunner;
@@ -31,6 +32,7 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
     private static final int MAX_DESTROYERS = 9;
     private static final int MAX_FIRES = 16;
     private static final int MAX_CLOUD_SEEDERS = 4;
+    private static final long MIN_CLICK_INTERVAL_NANOS = 180_000_000L;
 
     private static final int COST_HYDRO_DRONE = 60;
     private static final int COST_AQUA_RANGER = 90;
@@ -57,6 +59,9 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
     private int arenaWidth;
     private int arenaHeight;
     private TiledMapData mapData;
+    private GridPathfinder pathfinder;
+    private long lastShotClickNanos;
+    private int destroyerLaneCursor;
 
     private Bunker ecoBunker;
     private Bunker destroyerBunker;
@@ -124,9 +129,14 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
         this.moveRight = false;
 
         TiledMapData loadedMap = TiledMapLoader.load("assets/maps/arena_map.tmj");
+        if (loadedMap == null) {
+            loadedMap = TiledMapLoader.load("src/assets/maps/arena_map.tmj");
+        }
 
         synchronized (stateLock) {
             this.mapData = loadedMap;
+            this.lastShotClickNanos = 0L;
+            this.destroyerLaneCursor = 0;
             riverZones.clear();
             trees.clear();
             ecoWarriors.clear();
@@ -170,6 +180,7 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
             this.ecoBunker = new Bunker(Bunker.Type.ECO_WARRIOR, arenaWidth - 70, arenaHeight - 66, 112, 6.0);
 
             initMapZonesAndTrees();
+            this.pathfinder = new GridPathfinder(this.mapData, this.riverZones, this.trees, arenaWidth, arenaHeight);
             spawnInitialUnits();
         }
 
@@ -275,6 +286,12 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
         boolean shotFired = false;
 
         synchronized (stateLock) {
+            long nowNanos = System.nanoTime();
+            if (nowNanos - lastShotClickNanos < MIN_CLICK_INTERVAL_NANOS) {
+                return;
+            }
+            lastShotClickNanos = nowNanos;
+
             double aimX = mouseX;
             double aimY = mouseY;
 
@@ -344,10 +361,9 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
                 }
                 double ox = (random.nextDouble() - 0.5) * 90.0;
                 double oy = (random.nextDouble() - 0.5) * 75.0;
-                ew.setPatrolTarget(
-                    Math.max(85.0, Math.min(arenaWidth - 75.0, rallyX + ox)),
-                    Math.max(95.0, Math.min(arenaHeight - 95.0, rallyY + oy))
-                );
+                double tx = Math.max(85.0, Math.min(arenaWidth - 75.0, rallyX + ox));
+                double ty = Math.max(95.0, Math.min(arenaHeight - 95.0, rallyY + oy));
+                routeEcoWarriorTo(ew, tx, ty);
             }
         }
     }
@@ -581,8 +597,9 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
         double sx = destroyerBunker.getX() + 28;
         double sy = destroyerBunker.getY() - 20;
         double dozerChance = currentWave == 1 ? 0.0 : Math.min(0.45, 0.22 + (currentWave - 2) * 0.08);
+        int waveHpBonus = Math.min(3, Math.max(0, (currentWave - 2) / 2));
         Destroyer unit = random.nextDouble() < dozerChance
-            ? new HeavyDozer(sx, sy)
+            ? new HeavyDozer(sx, sy, waveHpBonus)
             : new PyroRunner(sx, sy);
         assignDestroyerTarget(unit);
         destroyers.add(unit);
@@ -591,14 +608,15 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
     private void updateUnitsAndRivers(double dt) {
         double refillDuration = getRefillDuration();
 
-        // 1. Update Komandan (WASD) & isi ulang air otomatis jika berada di area sungai.
+        // 1. Update Komandan (WASD): terhalang masuk RiverZone, namun langsung isi air di tepi sungai (margin 22px).
         if (commander != null && commander.isActive()) {
             commander.update(dt);
             commander.updateCommanderMovement(
                 dt, moveUp, moveDown, moveLeft, moveRight,
-                28.0, arenaWidth - 28.0, 28.0, arenaHeight - 28.0
+                28.0, arenaWidth - 28.0, 28.0, arenaHeight - 28.0,
+                riverZones
             );
-            if (isInsideAnyRiver(commander.getX(), commander.getY())) {
+            if (isNearAnyRiver(commander.getX(), commander.getY(), 22.0)) {
                 if (commander.stepRefill(dt, refillDuration)) {
                     floatingTexts.add(new FloatingText(commander.getX(), commander.getY() - 24, "AIR PENUH!", true, 0.85));
                 }
@@ -607,7 +625,7 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
             }
         }
 
-        // 2. Update pasukan otomatis: otomatis ke sungai bila tangki air kosong, lalu kembali patroli/rally.
+        // 2. Update pasukan otomatis: jalur A* ke tepi sungai saat tangki air kosong, lalu jeda patroli 1.5-2.2 detik.
         for (EcoWarrior ew : ecoWarriors) {
             if (ew instanceof EcoCommander) {
                 continue;
@@ -615,28 +633,57 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
             if (ew.needsWater() || ew.isRefilling()) {
                 TiledMapData.RiverZone nearestRiver = findNearestRiver(ew.getX(), ew.getY());
                 if (nearestRiver != null) {
-                    if (nearestRiver.containsWithMargin(ew.getX(), ew.getY(), 16.0)) {
+                    boolean atRefillSpot = ew.isFlying()
+                        ? nearestRiver.containsWithMargin(ew.getX(), ew.getY(), 16.0)
+                        : (nearestRiver.containsWithMargin(ew.getX(), ew.getY(), 38.0)
+                            || (pathfinder != null && pathfinder.isAdjacentToRiver(ew.getX(), ew.getY(), nearestRiver)));
+                    if (atRefillSpot) {
+                        ew.clearWaypoints();
+                        ew.setPatrolTarget(ew.getX(), ew.getY());
                         if (ew.stepRefill(dt, refillDuration)) {
+                            ew.setHeadingToWater(false);
                             floatingTexts.add(new FloatingText(ew.getX(), ew.getY() - 22, "AIR PENUH!", false, 0.8));
                             assignPatrolPoint(ew);
                         }
                     } else {
                         ew.cancelRefillIfOutside();
-                        ew.setPatrolTarget(nearestRiver.getCenterX(), nearestRiver.getCenterY());
+                        if (!ew.isHeadingToWater() || ew.needsNewPatrolTarget()) {
+                            ew.setHeadingToWater(true);
+                            if (ew.isFlying()) {
+                                routeEcoWarriorTo(ew, nearestRiver.getCenterX(), nearestRiver.getCenterY());
+                            } else if (pathfinder != null) {
+                                double[] bank = pathfinder.findNearestRiverBank(ew.getX(), ew.getY(), nearestRiver);
+                                ew.setWaypoints(pathfinder.findPath(ew.getX(), ew.getY(), bank[0], bank[1], false));
+                            } else {
+                                ew.setPatrolTarget(nearestRiver.getCenterX(), nearestRiver.getCenterY());
+                            }
+                        }
                     }
                 }
-            } else if (ew.needsNewPatrolTarget()) {
-                assignPatrolPoint(ew);
+            } else {
+                ew.setHeadingToWater(false);
+                if (!ew.isWaitingIdle() && ew.needsNewPatrolTarget()) {
+                    if (ew.consumePatrolWaitPending()) {
+                        ew.setIdleWaitTimer(1.5 + random.nextDouble() * 0.7);
+                    } else {
+                        assignPatrolPoint(ew);
+                    }
+                }
             }
             ew.update(dt);
         }
+        applyEcoWarriorSeparation(dt);
 
-        // 3. Update Destroyer (melambat saat hujan buatan aktif) & pembuatan titik api.
+        // 3. Update Destroyer mengikuti rute A* jalan tanah menuju pohon target + jeda singkat saat membakar.
         double enemyDt = rainActive ? dt * 0.45 : dt;
         for (Destroyer d : destroyers) {
             d.update(enemyDt);
-            if (d.needsNewTarget()) {
-                assignDestroyerTarget(d);
+            if (!d.isWaitingIdle() && d.needsNewTarget()) {
+                if (d.consumeTargetWaitPending()) {
+                    d.setIdleWaitTimer(1.2 + random.nextDouble() * 0.9);
+                } else {
+                    assignDestroyerTarget(d);
+                }
             }
             if (!rainActive && d.shouldSpawnFire() && fires.size() < MAX_FIRES) {
                 double fx = Math.max(95.0, Math.min(arenaWidth - 110.0, d.getX() + (random.nextDouble() - 0.5) * 26.0));
@@ -684,8 +731,8 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
                 effects.add(new SplashEffect(f.getX(), f.getY(), 26.0, 0.32, false));
                 sessionFire++;
                 sessionAchievement += 10;
-                coins += 15;
-                floatingTexts.add(new FloatingText(f.getX(), f.getY() - 10, "+15 COIN", true, 0.85));
+                coins += 10;
+                floatingTexts.add(new FloatingText(f.getX(), f.getY() - 10, "+10 COIN", true, 0.85));
                 extinguishedByRain++;
             }
         }
@@ -749,8 +796,8 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
             if (!f.isActive()) {
                 sessionFire++;
                 sessionAchievement += 10;
-                coins += 15;
-                floatingTexts.add(new FloatingText(f.getX(), f.getY() - 10, "+15 COIN", false, 0.85));
+                coins += 10;
+                floatingTexts.add(new FloatingText(f.getX(), f.getY() - 10, "+10 COIN", false, 0.85));
                 fireHits++;
                 fIt.remove();
             }
@@ -760,7 +807,7 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
         while (dIt.hasNext()) {
             Destroyer d = dIt.next();
             if (!d.isActive()) {
-                int coinReward = "HeavyDozer".equals(d.getUnitType()) ? 65 : 35;
+                int coinReward = "HeavyDozer".equals(d.getUnitType()) ? 50 : 25;
                 sessionDestroyer++;
                 sessionAchievement += d.getScoreValue();
                 coins += coinReward;
@@ -773,7 +820,7 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
 
         // Jika seluruh Destroyer pada Wave ini sudah lumpuh, cairkan bonus pemerintah dan buka Toko Upgrade.
         if (waveDefeatedDestroyers >= waveTargetDestroyers && destroyers.isEmpty() && !waveShopOpen) {
-            int waveBonus = 60 + (int) Math.round(forestHealth * 0.4);
+            int waveBonus = 45 + (int) Math.round(forestHealth * 0.3);
             coins += waveBonus;
             sessionAchievement += 50;
             waveShopOpen = true;
@@ -825,12 +872,84 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
     }
 
     private boolean isInsideAnyRiver(double x, double y) {
+        return isNearAnyRiver(x, y, 16.0);
+    }
+
+    private boolean isNearAnyRiver(double x, double y, double margin) {
         for (TiledMapData.RiverZone rz : riverZones) {
-            if (rz.containsWithMargin(x, y, 16.0)) {
+            if (rz.containsWithMargin(x, y, margin)) {
                 return true;
             }
         }
         return false;
+    }
+
+    // Memberikan gaya separation ringan agar EcoWarrior tidak bertumpuk pada satu titik koordinat.
+    private void applyEcoWarriorSeparation(double dt) {
+        final double minSep = 34.0;
+        final double pushSpeed = 55.0;
+        int n = ecoWarriors.size();
+        for (int i = 0; i < n; i++) {
+            EcoWarrior a = ecoWarriors.get(i);
+            if (!a.isActive() || a.isRefilling()) {
+                continue;
+            }
+            for (int j = i + 1; j < n; j++) {
+                EcoWarrior b = ecoWarriors.get(j);
+                if (!b.isActive() || b.isRefilling()) {
+                    continue;
+                }
+                double dx = a.getX() - b.getX();
+                double dy = a.getY() - b.getY();
+                double distSq = dx * dx + dy * dy;
+                if (distSq >= minSep * minSep) {
+                    continue;
+                }
+                double nx;
+                double ny;
+                double dist;
+                if (distSq < 0.01) {
+                    double angle = (i * 1.7 + j * 2.3);
+                    nx = Math.cos(angle);
+                    ny = Math.sin(angle);
+                    dist = 0.1;
+                } else {
+                    dist = Math.sqrt(distSq);
+                    nx = dx / dist;
+                    ny = dy / dist;
+                }
+                double overlap = (minSep - dist) / minSep;
+                double push = pushSpeed * overlap * dt;
+
+                boolean aCmd = (a instanceof EcoCommander);
+                boolean bCmd = (b instanceof EcoCommander);
+                if (!aCmd && !bCmd) {
+                    nudgeEcoWarrior(a, nx * push * 0.5, ny * push * 0.5);
+                    nudgeEcoWarrior(b, -nx * push * 0.5, -ny * push * 0.5);
+                } else if (aCmd && !bCmd) {
+                    nudgeEcoWarrior(b, -nx * push, -ny * push);
+                } else if (!aCmd) {
+                    nudgeEcoWarrior(a, nx * push, ny * push);
+                }
+            }
+        }
+    }
+
+    private void nudgeEcoWarrior(EcoWarrior unit, double dx, double dy) {
+        double nx = Math.max(28.0, Math.min(arenaWidth - 28.0, unit.getX() + dx));
+        double ny = Math.max(28.0, Math.min(arenaHeight - 28.0, unit.getY() + dy));
+        if (!unit.isFlying() && isGroundBlockedByRiver(nx, ny)) {
+            return;
+        }
+        unit.setX(nx);
+        unit.setY(ny);
+    }
+
+    private boolean isGroundBlockedByRiver(double x, double y) {
+        if (pathfinder != null && pathfinder.isRiverAt(x, y)) {
+            return true;
+        }
+        return isNearAnyRiver(x, y, 6.0);
     }
 
     private TiledMapData.RiverZone findNearestRiver(double x, double y) {
@@ -846,29 +965,89 @@ public class ProsesGame implements KontrakPresenter.GamePresenter, Runnable {
         return best;
     }
 
+    private void routeEcoWarriorTo(EcoWarrior unit, double tx, double ty) {
+        if (pathfinder == null) {
+            unit.setPatrolTarget(tx, ty);
+            return;
+        }
+        if (unit.isFlying()) {
+            unit.setWaypoints(pathfinder.findPath(unit.getX(), unit.getY(), tx, ty, true));
+        } else {
+            double[] walkable = pathfinder.findNearestWalkablePoint(tx, ty);
+            unit.setWaypoints(pathfinder.findPath(unit.getX(), unit.getY(), walkable[0], walkable[1], false));
+        }
+    }
+
     private void assignPatrolPoint(EcoWarrior unit) {
         if (rallyActive) {
             double rx = Math.max(90.0, Math.min(arenaWidth - 80.0, rallyX + (random.nextDouble() - 0.5) * 95.0));
             double ry = Math.max(95.0, Math.min(arenaHeight - 105.0, rallyY + (random.nextDouble() - 0.5) * 80.0));
-            unit.setPatrolTarget(rx, ry);
+            routeEcoWarriorTo(unit, rx, ry);
             return;
         }
         double px = arenaWidth * 0.34 + random.nextDouble() * (arenaWidth * 0.50);
         double py = 105.0 + random.nextDouble() * (arenaHeight - 235.0);
-        unit.setPatrolTarget(px, py);
+        if (!unit.isFlying() && pathfinder != null) {
+            for (int attempt = 0; attempt < 8; attempt++) {
+                double candX = arenaWidth * 0.34 + random.nextDouble() * (arenaWidth * 0.50);
+                double candY = 105.0 + random.nextDouble() * (arenaHeight - 235.0);
+                if (!isGroundBlockedByRiver(candX, candY)) {
+                    px = candX;
+                    py = candY;
+                    break;
+                }
+            }
+        }
+        routeEcoWarriorTo(unit, px, py);
     }
 
     private void assignDestroyerTarget(Destroyer unit) {
         if (!trees.isEmpty()) {
-            TreeZone targetTree = trees.get(random.nextInt(trees.size()));
+            int lane = destroyerLaneCursor;
+            destroyerLaneCursor = (destroyerLaneCursor + 1) % 3;
+
+            double bandTop = arenaHeight / 3.0;
+            double bandBottom = 2.0 * arenaHeight / 3.0;
+            List<TreeZone> candidates = new ArrayList<>();
+            for (TreeZone t : trees) {
+                boolean inLane = (lane == 0 && t.getY() < bandTop)
+                    || (lane == 1 && t.getY() >= bandTop && t.getY() <= bandBottom)
+                    || (lane == 2 && t.getY() > bandBottom);
+                if (inLane && unit.getDistanceTo(t.getX(), t.getY()) > 45.0) {
+                    candidates.add(t);
+                }
+            }
+            if (candidates.isEmpty()) {
+                for (TreeZone t : trees) {
+                    if (unit.getDistanceTo(t.getX(), t.getY()) > 45.0) {
+                        candidates.add(t);
+                    }
+                }
+            }
+            if (candidates.isEmpty()) {
+                candidates.addAll(trees);
+            }
+
+            TreeZone targetTree = candidates.get(random.nextInt(candidates.size()));
             double ox = (random.nextDouble() - 0.5) * 32.0;
             double oy = (random.nextDouble() - 0.5) * 32.0;
-            unit.setMoveTarget(
-                Math.max(100.0, Math.min(arenaWidth - 130.0, targetTree.getX() + ox)),
-                Math.max(95.0, Math.min(arenaHeight - 120.0, targetTree.getY() + oy))
-            );
+            double tx = Math.max(90.0, Math.min(arenaWidth - 130.0, targetTree.getX() + ox));
+            double ty = Math.max(85.0, Math.min(arenaHeight - 110.0, targetTree.getY() + oy));
+            if (pathfinder != null) {
+                double[] walkable = pathfinder.findNearestWalkablePoint(tx, ty);
+                unit.setWaypoints(pathfinder.findPath(unit.getX(), unit.getY(), walkable[0], walkable[1], false));
+            } else {
+                unit.setMoveTarget(tx, ty);
+            }
         } else {
-            unit.setMoveTarget(180.0 + random.nextDouble() * (arenaWidth - 360.0), 110.0 + random.nextDouble() * (arenaHeight - 240.0));
+            double tx = 180.0 + random.nextDouble() * (arenaWidth - 360.0);
+            double ty = 110.0 + random.nextDouble() * (arenaHeight - 240.0);
+            if (pathfinder != null) {
+                double[] walkable = pathfinder.findNearestWalkablePoint(tx, ty);
+                unit.setWaypoints(pathfinder.findPath(unit.getX(), unit.getY(), walkable[0], walkable[1], false));
+            } else {
+                unit.setMoveTarget(tx, ty);
+            }
         }
     }
 

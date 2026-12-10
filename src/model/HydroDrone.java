@@ -1,11 +1,16 @@
 package model;
 
-// Unit Eco Warrior gesit untuk memadamkan api secara cepat di berbagai sisi arena.
+// Unit Eco Warrior terbang yang gesit untuk memadamkan api di berbagai sisi arena.
 public class HydroDrone extends EcoWarrior {
 
-    // Membuat HydroDrone dengan ukuran 44x44, gerak cepat 126 px/s, dan tangki awal 5 tembakan.
+    // Membuat HydroDrone dengan ukuran 44x44, gerak 112 px/s, jeda 0.85s, dan tangki awal 4 tembakan.
     public HydroDrone(double x, double y) {
-        super(x, y, 44, 44, 126.0, 0.48, 475.0, 5);
+        super(x, y, 44, 44, 112.0, 0.85, 475.0, 4);
+    }
+
+    @Override
+    public boolean isFlying() {
+        return true;
     }
 
     @Override

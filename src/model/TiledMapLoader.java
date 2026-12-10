@@ -157,10 +157,55 @@ public class TiledMapLoader {
                 }
             }
 
-            return new TiledMapData(baseDir, mapW, mapH, tileW, tileH, tilesets, tileLayers, riverZones, treePoints);
+            boolean[][] riverGrid = TiledMapData.buildRiverGrid(mapW, mapH, tileW, tileH, riverZones);
+            boolean[][] pathGrid = buildDirtPathGrid(mapW, mapH, tilesets, tileLayers);
+
+            return new TiledMapData(baseDir, mapW, mapH, tileW, tileH, tilesets, tileLayers, riverZones, treePoints, riverGrid, pathGrid);
         } catch (IOException | RuntimeException ex) {
             return null;
         }
+    }
+
+    // Mengidentifikasi sel jalan tanah dari GID tile layer yang berasal dari tileset Tilled_Dirt_32.
+    private static boolean[][] buildDirtPathGrid(
+        int mapW,
+        int mapH,
+        List<TiledMapData.TilesetInfo> tilesets,
+        List<TiledMapData.TileLayerData> tileLayers
+    ) {
+        boolean[][] pathGrid = new boolean[Math.max(1, mapH)][Math.max(1, mapW)];
+        if (tilesets.isEmpty() || tileLayers.isEmpty()) {
+            return pathGrid;
+        }
+        for (TiledMapData.TileLayerData layer : tileLayers) {
+            int[] gids = layer.gids;
+            for (int row = 0; row < mapH; row++) {
+                for (int col = 0; col < mapW; col++) {
+                    int idx = row * mapW + col;
+                    if (idx >= gids.length) {
+                        continue;
+                    }
+                    int gid = gids[idx];
+                    if (gid <= 0) {
+                        continue;
+                    }
+                    TiledMapData.TilesetInfo matched = null;
+                    for (int t = tilesets.size() - 1; t >= 0; t--) {
+                        if (gid >= tilesets.get(t).firstGid) {
+                            matched = tilesets.get(t);
+                            break;
+                        }
+                    }
+                    if (matched != null && matched.imageFileName != null) {
+                        String lower = matched.imageFileName.toLowerCase();
+                        if (lower.contains("tilled_dirt_32") || lower.contains("tilled_dirt")) {
+                            pathGrid[row][col] = true;
+                        }
+                    }
+                }
+            }
+        }
+        return pathGrid;
     }
 
     private static int asInt(Object val, int fallback) {

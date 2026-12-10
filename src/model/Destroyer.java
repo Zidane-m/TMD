@@ -1,5 +1,8 @@
 package model;
 
+import java.util.ArrayList;
+import java.util.List;
+
 // Mewarisi GameEntity dan menjadi induk bagi PyroRunner serta HeavyDozer.
 public abstract class Destroyer extends GameEntity {
     protected int hp;
@@ -10,6 +13,12 @@ public abstract class Destroyer extends GameEntity {
     protected double targetX;
     protected double targetY;
     protected double facingAngle;
+
+    // Dukungan jalur waypoint A* dan jeda sejenak di pohon target agar pergerakan lebih terarah.
+    protected final List<double[]> waypoints = new ArrayList<>();
+    protected int waypointIndex;
+    protected double idleWaitTimer;
+    protected boolean targetWaitPending;
 
     // Mengatur ketahanan HP, jeda menyalakan api, dan poin skor saat Destroyer dilumpuhkan.
     public Destroyer(double x, double y, int width, int height, double speed, int maxHp, double fireSpawnInterval, int scoreValue) {
@@ -22,9 +31,12 @@ public abstract class Destroyer extends GameEntity {
         this.targetX = x;
         this.targetY = y;
         this.facingAngle = -Math.PI / 4.0;
+        this.waypointIndex = 0;
+        this.idleWaitTimer = 0.0;
+        this.targetWaitPending = false;
     }
 
-    // Menggerakkan Destroyer menuju pohon target sekaligus menambah timer pembuat api.
+    // Menggerakkan Destroyer mengikuti waypoint A* menuju pohon target sekaligus menambah timer pembuat api.
     @Override
     public void update(double dt) {
         if (!active) {
@@ -32,8 +44,30 @@ public abstract class Destroyer extends GameEntity {
         }
         fireSpawnTimer += dt;
 
-        double dx = targetX - x;
-        double dy = targetY - y;
+        if (idleWaitTimer > 0.0) {
+            idleWaitTimer = Math.max(0.0, idleWaitTimer - dt);
+            return;
+        }
+
+        while (waypointIndex < waypoints.size()) {
+            double[] wp = waypoints.get(waypointIndex);
+            if (getDistanceTo(wp[0], wp[1]) <= 6.0) {
+                waypointIndex++;
+            } else {
+                break;
+            }
+        }
+
+        double curTargetX = targetX;
+        double curTargetY = targetY;
+        if (waypointIndex < waypoints.size()) {
+            double[] wp = waypoints.get(waypointIndex);
+            curTargetX = wp[0];
+            curTargetY = wp[1];
+        }
+
+        double dx = curTargetX - x;
+        double dy = curTargetY - y;
         double dist = Math.sqrt(dx * dx + dy * dy);
         if (dist > 4.0) {
             double step = Math.min(dist, speed * dt);
@@ -45,13 +79,65 @@ public abstract class Destroyer extends GameEntity {
 
     // Memeriksa apakah Destroyer sudah mencapai lokasi target untuk memilih pohon berikutnya.
     public boolean needsNewTarget() {
-        return getDistanceTo(targetX, targetY) <= 8.0;
+        return !isWaitingIdle() && !hasWaypointsRemaining() && getDistanceTo(targetX, targetY) <= 8.0;
     }
 
     // Menentukan koordinat tujuan pergerakan Destroyer selanjutnya di area hutan.
     public void setMoveTarget(double tx, double ty) {
         this.targetX = tx;
         this.targetY = ty;
+        this.waypoints.clear();
+        this.waypointIndex = 0;
+        this.idleWaitTimer = 0.0;
+        this.targetWaitPending = true;
+    }
+
+    public void setWaypoints(List<double[]> path) {
+        this.waypoints.clear();
+        this.waypointIndex = 0;
+        this.idleWaitTimer = 0.0;
+        if (path != null) {
+            for (double[] pt : path) {
+                if (pt != null && pt.length >= 2) {
+                    this.waypoints.add(new double[] {pt[0], pt[1]});
+                }
+            }
+        }
+        if (!this.waypoints.isEmpty()) {
+            double[] last = this.waypoints.get(this.waypoints.size() - 1);
+            this.targetX = last[0];
+            this.targetY = last[1];
+        }
+        this.targetWaitPending = true;
+    }
+
+    public void clearWaypoints() {
+        this.waypoints.clear();
+        this.waypointIndex = 0;
+    }
+
+    public boolean hasWaypointsRemaining() {
+        return waypointIndex < waypoints.size();
+    }
+
+    public void setIdleWaitTimer(double seconds) {
+        this.idleWaitTimer = Math.max(0.0, seconds);
+    }
+
+    public double getIdleWaitTimer() {
+        return idleWaitTimer;
+    }
+
+    public boolean isWaitingIdle() {
+        return idleWaitTimer > 0.0;
+    }
+
+    public boolean consumeTargetWaitPending() {
+        if (targetWaitPending) {
+            targetWaitPending = false;
+            return true;
+        }
+        return false;
     }
 
     // Mengecek apakah sudah waktunya Destroyer memunculkan titik api baru di posisinya.

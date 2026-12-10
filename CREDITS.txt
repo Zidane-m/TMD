@@ -1,0 +1,29 @@
+KREDIT ASET GAME ECO WARRIOR: FOREST GUARDIAN
+
+1. Tileset Peta Tiled (assets/maps/: Grass_32.png, Tilled_Dirt_32.png, Water_32.png, Hills_32.png, Basic_Grass_Biom_things_32.png)
+   - Sumber Pack : Sprout Lands Asset Pack oleh Cup Nooble (Itch.io Free Asset Pack)
+   - Catatan     : Di-upscale 2x (Nearest-Neighbor) menjadi 32x32 px untuk peta arena_map.tmj.
+
+2. Aset Karakter Beranimasi 4 Arah (eco_commander_*.png, eco_ranger_*.png, destroyer_runner_*.png)
+   - Sumber      : Digenerate sendiri oleh penulis menggunakan PixelLab (64x64 / 84x84, 8 frame per arah).
+
+3. Aset Mesin, Bunker, & Pohon 4 Tahap (eco_drone_anim.png, cloud_seeder_anim.png, destroyer_dozer_*.png, bunker_eco_anim.png, bunker_destroyer_anim.png, tree_states.png)
+   - Sumber      : Dibuat sendiri oleh penulis menggunakan skrip generator pixel-art Python (Pillow) berbantuan Claude.
+
+4. Aset Animasi Api (fire.png, fire_anim.png)
+   - Author      : sanctumpixel
+   - Pack        : pack_effect_fire_column (fire_column_medium frame 4-8)
+   - Catatan     : Digunakan untuk animasi 2D titik api di hutan.
+
+5. Aset Animasi Air & Percikan (water_shot.png, water_shot_anim.png, water_splash_anim.png)
+   - Author      : Pimen
+   - Pack        : Water Effect 2 (WaterBall - Startup and Infinite & WaterBall - Impact)
+   - Catatan     : Digunakan untuk animasi 2D proyektil air dan efek percikan saat mengenai target.
+
+6. Aset Musik Latar / Backsound (bgm_menu.wav)
+   - Sumber      : Mixkit (Silent Descent - mixkit-silent-descent-614.wav)
+   - Lisensi     : Mixkit Sound Effects / Stock Music Free License
+   - Catatan     : Diputar di Menu Utama (16-bit PCM WAV, 44100 Hz stereo).
+
+7. Aset Audio SFX (sfx_shoot.wav, sfx_fire_out.wav, sfx_destroyer_hit.wav, sfx_gameover.wav)
+   - Sumber      : Koleksi audio SFX yang diunggah pengguna (dikonversi ke 16-bit PCM WAV).

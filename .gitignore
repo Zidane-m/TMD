@@ -1,0 +1,38 @@
+# Java compiled classes & executables (wajib dikecualikan juga saat zip TMD)
+*.class
+*.exe
+*.ctxt
+*.log
+hs_err_pid*
+
+# Build & output directories
+bin/
+build/
+out/
+target/
+
+# Archive / submission zip
+*.zip
+
+# Python cache (untuk skrip generator sprite di tools_sprites/)
+__pycache__/
+*.py[cod]
+
+# Tiled local session state
+*.tiled-session
+
+# Raw asset backups & generator tools (tidak diperlukan saat runtime)
+src/assets/_raw_sources/
+tools_sprites/
+
+# Dokumen soal PDF & catatan perencanaan lokal (kecuali README.md)
+*.pdf
+*.md
+!README.md
+
+# IDE & OS metadata
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
